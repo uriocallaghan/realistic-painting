@@ -54,7 +54,7 @@ export class CanvasState {
 
   constructor(
     private readonly backend: GpuBackend,
-    readonly spec: CanvasSpec,
+    public spec: CanvasSpec,
   ) {
     this.width = spec.width;
     this.height = spec.height;

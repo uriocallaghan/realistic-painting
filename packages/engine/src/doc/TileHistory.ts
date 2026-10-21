@@ -169,6 +169,9 @@ export class TileHistory {
       // consistent, so drop it rather than restore a wrong state.
       this.release(cur);
       while (this.undoStack.length) this.release(this.undoStack.pop()!);
+    } else if (cur.tiles.length === 0) {
+      // Nothing was touched: not an undo step.
+      this.release(cur);
     } else {
       this.undoStack.push(cur);
     }

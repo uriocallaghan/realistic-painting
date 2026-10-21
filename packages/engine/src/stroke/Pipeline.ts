@@ -97,6 +97,8 @@ export class Pipeline {
 
   private brush: BrushPreset | null = null;
   private dryClock = 0;
+  /** Document time (s) until which some paint may still be wet; drying is skipped after it. */
+  private wetUntil = 0;
 
   constructor(
     private readonly backend: GpuBackend,
@@ -530,6 +532,7 @@ export class Pipeline {
       rec.compute(this.pMixwet, this.bgMixwet, wx, wy, 1, 'mixwet');
     }
     const timings = rec.submit();
+    this.wetUntil = docTime + this.params.wetTau * 40;
     // Shade in a second submit: its uniform rect differs.
     const shadeRect = clampRect(expandRect(rect, SHADE_HALO), c.width, c.height);
     const shadeTimings = this.shade(shadeRect, wantTiming);
@@ -542,11 +545,15 @@ export class Pipeline {
     return { result: { rect, shadeRect, splats: count }, timings: merged };
   }
 
-  /** Advance drying by `dt` seconds of document time; runs at most every 0.4 s. */
-  tickDrying(dt: number): void {
-    if (!this.params.passes.drying) return;
+  /** Advance drying by `dt` seconds of document time; runs at most every 0.4 s. Returns true when it ran. */
+  tickDrying(dt: number, docTime: number): boolean {
+    if (!this.params.passes.drying) return false;
+    if (docTime > this.wetUntil) {
+      this.dryClock = 0;
+      return false;
+    }
     this.dryClock += dt;
-    if (this.dryClock < 0.4) return;
+    if (this.dryClock < 0.4) return false;
     const elapsed = this.dryClock;
     this.dryClock = 0;
     this.ensureBindGroups();
@@ -562,6 +569,12 @@ export class Pipeline {
         void rec.submit();
       }
     }
+    return true;
+  }
+
+  /** Mark the canvas as possibly wet (after loading a document with wet paint). */
+  assumeWet(docTime: number): void {
+    this.wetUntil = docTime + this.params.wetTau * 40;
   }
 
   destroy(): void {

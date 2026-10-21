@@ -33,7 +33,14 @@ export function App() {
           lastId && persistence
             ? ((await persistence.loadDocument(lastId)) ?? undefined)
             : undefined;
-        engine = await Engine.create({ canvas, persistence, document });
+        // Phones have less GPU memory headroom: halve the undo atlas there.
+        const phone = Math.min(screen.width, screen.height) < 700;
+        engine = await Engine.create({
+          canvas,
+          persistence,
+          document,
+          historyBudgetTiles: phone ? 512 : 1024,
+        });
         if (lastId && document && persistence) {
           const tiles = await persistence.loadTiles(lastId);
           if (tiles.length) await engine.loadDocument(lastId);

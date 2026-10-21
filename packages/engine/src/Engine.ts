@@ -68,10 +68,12 @@ type Listener = () => void;
 export class Engine {
   readonly caps: GpuCapabilities;
   doc: PaintingDocument;
-  view: ViewTransform = { scale: 1, rotation: 0, tx: 0, ty: 0 };
-  viewMode: ViewMode = 'rendered';
-  exposure = 1.0;
-  background: [number, number, number] = [0.105, 0.105, 0.11];
+  private _view: ViewTransform = { scale: 1, rotation: 0, tx: 0, ty: 0 };
+  private _viewMode: ViewMode = 'rendered';
+  private _exposure = 1.0;
+  private _background: [number, number, number] = [0.105, 0.105, 0.11];
+  /** Set when something visible changed; idle frames are skipped entirely (battery). */
+  private dirty = true;
   /** When true, per-pass GPU timings are collected (costs a little). */
   collectTimings = false;
   readonly stats: EngineStats = {
@@ -186,6 +188,39 @@ export class Engine {
 
   /* ------------------------------------------------------------ config */
 
+  get view(): ViewTransform {
+    return this._view;
+  }
+  set view(v: ViewTransform) {
+    this._view = v;
+    this.dirty = true;
+  }
+  get viewMode(): ViewMode {
+    return this._viewMode;
+  }
+  set viewMode(m: ViewMode) {
+    this._viewMode = m;
+    this.dirty = true;
+  }
+  get exposure(): number {
+    return this._exposure;
+  }
+  set exposure(e: number) {
+    this._exposure = e;
+    this.dirty = true;
+  }
+  get background(): [number, number, number] {
+    return this._background;
+  }
+  set background(c: [number, number, number]) {
+    this._background = c;
+    this.dirty = true;
+  }
+  /** Force a redraw on the next frame. */
+  invalidate(): void {
+    this.dirty = true;
+  }
+
   get params(): SimParams {
     return this.pipeline.params;
   }
@@ -214,6 +249,7 @@ export class Engine {
 
   setLight(light: Partial<StudioLight>): void {
     this.doc.light = { ...this.doc.light, ...light };
+    this.dirty = true;
     this.scheduleDocSave();
   }
 
@@ -228,6 +264,7 @@ export class Engine {
     this.surfaceW = Math.max(1, width);
     this.surfaceH = Math.max(1, height);
     this.backend.configureSurface(this.surfaceW, this.surfaceH);
+    this.dirty = true;
   }
 
   /* ------------------------------------------------------------ frame */
@@ -244,8 +281,18 @@ export class Engine {
     if (this.activeStroke && this.sim) {
       const steps = this.scheduler.take();
       splats = this.processSubsteps(steps, timings);
+      if (splats > 0) this.dirty = true;
     }
-    this.pipeline.tickDrying(dtWall);
+    if (this.pipeline.tickDrying(dtWall, this.doc.documentTime / 1000)) this.dirty = true;
+
+    const s = this.stats;
+    s.pendingSubsteps = this.scheduler.pending;
+    s.documentTime = this.doc.documentTime;
+    if (!this.dirty) {
+      s.splatsPerFrame = 0;
+      return;
+    }
+    this.dirty = false;
 
     const rec = this.backend.beginCommands('render', this.collectTimings);
     this.renderer.render(rec, {
@@ -265,15 +312,12 @@ export class Engine {
     const frameMs = performance.now() - t0;
     this.frameTimes.push(nowMs);
     while (this.frameTimes.length && this.frameTimes[0]! < nowMs - 1000) this.frameTimes.shift();
-    const s = this.stats;
     s.fps = this.frameTimes.length;
     s.frameMs = s.frameMs * 0.9 + frameMs * 0.1;
     s.splatsPerFrame = splats;
-    s.pendingSubsteps = this.scheduler.pending;
     s.gpuMemoryBytes = this.canvasState.memoryBytes + this.history.memoryBytes;
     s.historySlots = this.history.usedSlots;
     s.historyBudget = this.history.budget;
-    s.documentTime = this.doc.documentTime;
     if (this.collectTimings) {
       void Promise.all(timings).then((maps) => {
         const acc: Record<string, number> = {};
@@ -408,6 +452,10 @@ export class Engine {
     this.sim = null;
     this.activePreset = null;
     this.activeStroke = null;
+    if (tiles.length === 0 || this.strokeRect === null) {
+      // The brush never touched the canvas (hover, zero pressure): nothing to record.
+      return;
+    }
 
     const doc = this.doc;
     doc.strokes.length = doc.undoCursor;
@@ -434,6 +482,7 @@ export class Engine {
     const rect = this.history.undo(rec);
     void rec.submit();
     if (rect) void this.pipeline.shade(expandRect(rect, 8));
+    this.dirty = true;
     this.doc.undoCursor = Math.max(0, this.doc.undoCursor - 1);
     this.doc.modifiedAt = Date.now();
     if (rect)
@@ -450,6 +499,7 @@ export class Engine {
     const rect = this.history.redo(rec);
     void rec.submit();
     if (rect) void this.pipeline.shade(expandRect(rect, 8));
+    this.dirty = true;
     this.doc.undoCursor = Math.min(this.doc.strokes.length, this.doc.undoCursor + 1);
     this.doc.modifiedAt = Date.now();
     if (rect)
@@ -491,7 +541,7 @@ export class Engine {
     if (same) {
       this.canvasState.clear();
       // The substrate depends on the seed/preset: regenerate in place.
-      (this.canvasState as { spec: CanvasSpec }).spec = doc.canvas;
+      this.canvasState.spec = doc.canvas;
     } else {
       this.pipeline.destroy();
       this.renderer.destroy();
@@ -535,6 +585,8 @@ export class Engine {
       );
     }
     this.pipeline.shadeAll();
+    if (tiles.length) this.pipeline.assumeWet(doc.documentTime / 1000);
+    this.dirty = true;
   }
 
   /* ------------------------------------------------------------ persistence */
