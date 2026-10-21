@@ -59,10 +59,12 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
   if (mob < 1e-3 || h < 0.1) { return; }
 
   // Back-trace: where did the mobile paint now under this pixel come from?
+  // Displacement is a fraction of the brush travel during this batch,
+  // capped so repeated batches cannot shear the film apart.
   let dt = U.params0.y;
-  var disp = vel * dt * mob;
+  var disp = vel * dt * mob * 0.35;
   let dl = length(disp);
-  if (dl > 3.0) { disp = disp * (3.0 / dl); }
+  if (dl > 2.0) { disp = disp * (2.0 / dl); }
   let src = vec2f(lp) + 0.5 - disp;
   let s0 = clamp(vec2i(floor(src - 0.5)), vec2i(0), U.rect.zw - 2);
   let f = clamp(src - 0.5 - vec2f(s0), vec2f(0.0), vec2f(1.0));

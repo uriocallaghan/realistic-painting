@@ -62,8 +62,10 @@ export const HOG_FLAT: BrushPreset = {
   penetration: 0.12,
   capacity: 1500,
   depositRate: 0.0075,
-  pickupRate: 0.32,
-  groove: 0.35,
+  pickupRate: 0.18,
+  // Per-splat groove depth (fraction of the local film); ~5 overlapping
+  // splats per bristle pass carve ≈ 25–35 % of the film in total.
+  groove: 0.07,
   sizeRange: [8, 96],
   defaultSize: 28,
 };
@@ -94,7 +96,7 @@ export const PALETTE_KNIFE: BrushPreset = {
   splay: 0,
   capacity: 6000,
   depositRate: 0.02,
-  groove: 0.9,
+  groove: 0.2,
 };
 
 export const DRY_BRUSH: BrushPreset = {

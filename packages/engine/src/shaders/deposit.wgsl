@@ -56,10 +56,12 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     let o0 = sout[2u * s];
     let o1 = sout[2u * s + 1u];
 
-    // Paint the bristle lifted off the canvas.
+    // Paint the bristle lifted off the canvas. Coverage follows the film:
+    // cov = 1 - exp(-h / kCov) is the invariant the deposit term builds up.
     let pick = o1.x * w;
     if (pick > 0.0) {
       h = max(0.0, h - pick);
+      paint.a = min(paint.a, 1.0 - exp(-h / kCov));
     }
 
     // Deposit.
@@ -67,8 +69,10 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     if (dep > 0.0) {
       let hOld = h;
       let wetOld = phys.x;
-      // Only the wet part of the existing film mixes with the incoming paint.
-      let mixDepth = hOld * wetOld * paint.a;
+      // The incoming paint stirs into a surface layer of the existing wet
+      // film about as thick as itself (plus a few µm), not the whole film:
+      // blue over thick wet yellow reads as blue tinted by yellow, not yellow.
+      let mixDepth = wetOld * min(hOld, dep * 1.5 + 4.0) * paint.a;
       var pig = o0.rgb;
       if (mixDepth > 1e-4) {
         pig = pig_mix(paint.rgb, mixDepth, o0.rgb, dep);

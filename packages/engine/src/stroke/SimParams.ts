@@ -23,7 +23,7 @@ export interface SimParams {
 export const DEFAULT_SIM_PARAMS: SimParams = {
   kCov: 18,
   grooveCap: 60,
-  displaceGain: 1.0,
+  displaceGain: 0.8,
   mixGain: 0.35,
   wetTau: 150,
   leveling: 0.12,
