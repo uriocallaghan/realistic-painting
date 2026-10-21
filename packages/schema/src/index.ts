@@ -21,8 +21,8 @@ export const StrokeSampleSchema = z.object({
   /** Tilt in degrees, -90..90, per the Pointer Events spec. */
   tiltX: z.number(),
   tiltY: z.number(),
-  /** Azimuth of the barrel in radians (0 = +x), or NaN when unknown. */
-  azimuth: z.number(),
+  /** Azimuth of the barrel in radians (0 = +x), or NaN when the stylus does not report it. */
+  azimuth: z.number().or(z.nan()),
 });
 export type StrokeSample = z.infer<typeof StrokeSampleSchema>;
 

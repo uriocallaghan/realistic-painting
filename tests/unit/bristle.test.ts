@@ -182,3 +182,33 @@ describe('stroke scheduler', () => {
     expect(st!.tiltY).toBeCloseTo(0, 5);
   });
 });
+
+describe('stroke scheduler — contact details', () => {
+  const sample = (t: number, x: number, y: number, p = 0.5): StrokeSample => ({
+    t,
+    x,
+    y,
+    p,
+    tiltX: 0,
+    tiltY: 0,
+    azimuth: NaN,
+  });
+
+  it('the first contact is a dab (one spacing of travel) and later substeps travel exactly one spacing', () => {
+    const s = new StrokeScheduler({ spacing: 1, maxPerFrame: 1000 });
+    s.push([sample(0, 0, 0), sample(10, 2.5, 0), sample(20, 5, 0)]);
+    const steps = s.take();
+    expect(steps[0]!.ds).toBe(1);
+    for (const st of steps.slice(1)) expect(st.ds).toBeCloseTo(1, 6);
+    expect(steps.map((st) => +st.x.toFixed(6))).toEqual([0, 1, 2, 3, 4, 5]);
+  });
+
+  it('a stationary pressure change adds a dwell substep with no travel', () => {
+    const s = new StrokeScheduler({ spacing: 1, maxPerFrame: 1000 });
+    s.push([sample(0, 5, 5, 0.2), sample(50, 5, 5, 0.9)]);
+    const steps = s.take();
+    expect(steps).toHaveLength(2);
+    expect(steps[1]!.ds).toBe(0);
+    expect(steps[1]!.p).toBe(0.9);
+  });
+});

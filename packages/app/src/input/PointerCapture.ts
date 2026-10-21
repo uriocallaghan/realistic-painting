@@ -10,6 +10,7 @@
  */
 import type { StrokeSample } from '@linseed/schema';
 import { screenToCanvas, type ViewTransform } from '@linseed/engine';
+import { composeGesture, rotateAbout, zoomAbout } from './gestureMath';
 
 export interface PointerCaptureCallbacks {
   getView(): ViewTransform;
@@ -242,27 +243,7 @@ export class PointerCapture {
 
   private applyGesture(a: Touch, b: Touch): void {
     const g = this.gesture!;
-    const d0 = Math.hypot(g.p2.x - g.p1.x, g.p2.y - g.p1.y) || 1;
-    const d1 = Math.hypot(b.x - a.x, b.y - a.y) || 1;
-    const ds = d1 / d0;
-    const a0 = Math.atan2(g.p2.y - g.p1.y, g.p2.x - g.p1.x);
-    const a1 = Math.atan2(b.y - a.y, b.x - a.x);
-    const dth = a1 - a0;
-    const mp = { x: (g.p1.x + g.p2.x) / 2, y: (g.p1.y + g.p2.y) / 2 };
-    const mq = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
-    const v = g.view;
-    const scale = Math.min(32, Math.max(0.05, v.scale * ds));
-    const k = scale / v.scale;
-    const vx = v.tx - mp.x;
-    const vy = v.ty - mp.y;
-    const c = Math.cos(dth);
-    const s = Math.sin(dth);
-    this.cb.setView({
-      scale,
-      rotation: v.rotation + dth,
-      tx: mq.x + k * (c * vx - s * vy),
-      ty: mq.y + k * (s * vx + c * vy),
-    });
+    this.cb.setView(composeGesture(g.view, g.p1, g.p2, a, b));
   }
 
   private onWheel = (e: WheelEvent): void => {
@@ -272,22 +253,9 @@ export class PointerCapture {
     const sy = (e.clientY - r.top) * this.dpr;
     const v = this.cb.getView();
     if (e.shiftKey) {
-      const dth = e.deltaY * 0.002;
-      const c = Math.cos(dth);
-      const s = Math.sin(dth);
-      const vx = v.tx - sx;
-      const vy = v.ty - sy;
-      this.cb.setView({
-        ...v,
-        rotation: v.rotation + dth,
-        tx: sx + c * vx - s * vy,
-        ty: sy + s * vx + c * vy,
-      });
+      this.cb.setView(rotateAbout(v, sx, sy, e.deltaY * 0.002));
       return;
     }
-    const k = Math.exp(-e.deltaY * 0.0015);
-    const scale = Math.min(32, Math.max(0.05, v.scale * k));
-    const kk = scale / v.scale;
-    this.cb.setView({ ...v, scale, tx: sx + kk * (v.tx - sx), ty: sy + kk * (v.ty - sy) });
+    this.cb.setView(zoomAbout(v, sx, sy, Math.exp(-e.deltaY * 0.0015)));
   };
 }
