@@ -8,11 +8,11 @@ The primary milestone is deliberately narrow: **one astonishingly convincing oil
 
 ## Requirements
 
-| Platform | Browser |
-| --- | --- |
-| iPhone / iPad | iOS / iPadOS 26 with Safari 26 or later (WebGPU) |
-| Mac | Safari 26, or Chrome 113+ |
-| Windows / Android / Linux | Chrome 113+ or Edge 113+ |
+| Platform                  | Browser                                          |
+| ------------------------- | ------------------------------------------------ |
+| iPhone / iPad             | iOS / iPadOS 26 with Safari 26 or later (WebGPU) |
+| Mac                       | Safari 26, or Chrome 113+                        |
+| Windows / Android / Linux | Chrome 113+ or Edge 113+                         |
 
 Devices without a WebGPU adapter get a clear compatibility screen. The engine is never faked on a fallback renderer.
 
@@ -58,6 +58,8 @@ The engine package must not import React or anything from the app; ESLint enforc
 ## Deployment
 
 The site is a static build of `packages/app` published to Netlify. `netlify.toml` already defines the build command (`npm ci && npm run build`), the publish directory (`packages/app/dist`), the SPA fallback and the no-cache headers for `sw.js` and the manifest. Linking this GitHub repository to the Netlify site in the Netlify UI (**Project configuration → Link repository**) turns on automatic production deploys from `main` and Deploy Previews for every pull request, each with its own URL you can open on an iPad.
+
+**Deployment status (2026-10-21):** the Netlify project `linseed` exists (team `oriolocallaghan`). The first production deploy is triggered by linking this repository in the Netlify UI; the cloud session that built the code could not upload a deploy itself because its network policy blocks Netlify's deploy endpoint. Until the link is made, the URL above serves Netlify's placeholder page.
 
 ## What has — and has not — been verified
 

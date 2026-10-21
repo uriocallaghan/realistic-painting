@@ -8,45 +8,45 @@ A running log of what was investigated, what was decided and what remains unveri
 
 Used as a feature benchmark only — no code or assets consulted or copied. What we set out to reproduce and where it landed:
 
-| Rebelle capability | Our equivalent | Status |
-| --- | --- | --- |
-| Bristle brushes (individual fibres) | CPU spring–damper bristles, per-bristle GPU paint state | built, unverified |
-| Impasto engine (physical thickness) | `height` r32float in µm, deposit/groove/displace passes | built, unverified |
-| Pigment mixing | `km-lite` single-constant Kubelka–Munk | built, unit tested |
-| RealShader + soft shadows | shade pass (normals + horizon AO) + GGX studio light | built, unverified |
-| Dirty brush | pickup into per-bristle pigment, mass-weighted | built, CPU-tested |
-| Paint & Mix (pressure / deposited paint changes behaviour) | deposit ∝ remaining load; wet-gated mixing | built, unverified |
-| Canvas texture affecting paint | seeded weave relief, absorbency, burial by thickness | built, unverified |
+| Rebelle capability                                         | Our equivalent                                          | Status             |
+| ---------------------------------------------------------- | ------------------------------------------------------- | ------------------ |
+| Bristle brushes (individual fibres)                        | CPU spring–damper bristles, per-bristle GPU paint state | built, unverified  |
+| Impasto engine (physical thickness)                        | `height` r32float in µm, deposit/groove/displace passes | built, unverified  |
+| Pigment mixing                                             | `km-lite` single-constant Kubelka–Munk                  | built, unit tested |
+| RealShader + soft shadows                                  | shade pass (normals + horizon AO) + GGX studio light    | built, unverified  |
+| Dirty brush                                                | pickup into per-bristle pigment, mass-weighted          | built, CPU-tested  |
+| Paint & Mix (pressure / deposited paint changes behaviour) | deposit ∝ remaining load; wet-gated mixing              | built, unverified  |
+| Canvas texture affecting paint                             | seeded weave relief, absorbency, burial by thickness    | built, unverified  |
 
 ### Literature consulted (from memory of the papers; citations to re-check)
 
-- Baxter, Wendt, Lin — *IMPaSTo: a realistic, interactive model for paint* (NPAR 2004): height-field paint, conservation, KM rendering. Our displacement pass is a one-step simplification of its advection.
-- Baxter & Lin — *A versatile interactive 3D brush model* (Pacific Graphics 2004): spring-based bristle dynamics; we use a 2D projection of the same idea.
-- Chu & Tai — *An efficient brush model for physically-based 3D painting* (2002): bristle clusters and contact.
-- Curtis, Anderson, Seims, Fleischer, Salesin — *Computer-generated watercolor* (SIGGRAPH 1997): Kubelka–Munk compositing in a painting system.
+- Baxter, Wendt, Lin — _IMPaSTo: a realistic, interactive model for paint_ (NPAR 2004): height-field paint, conservation, KM rendering. Our displacement pass is a one-step simplification of its advection.
+- Baxter & Lin — _A versatile interactive 3D brush model_ (Pacific Graphics 2004): spring-based bristle dynamics; we use a 2D projection of the same idea.
+- Chu & Tai — _An efficient brush model for physically-based 3D painting_ (2002): bristle clusters and contact.
+- Curtis, Anderson, Seims, Fleischer, Salesin — _Computer-generated watercolor_ (SIGGRAPH 1997): Kubelka–Munk compositing in a painting system.
 - Kubelka–Munk theory and Duncan's law (K/S of a mixture is the concentration-weighted sum): the basis of `km-lite`.
 - Horizon-based ambient occlusion (Bavoil, Sainz, Dimitrov 2008) adapted to a height field.
 
 ### Parameter choices (tuning data, not measurements)
 
-| Parameter | Value | Reasoning |
-| --- | --- | --- |
-| `pxPitchUm` | 150 µm | 2048 px ≈ 30 cm canvas; a hog hair (~150–200 µm) is about one pixel, so a bristle footprint of 0.75–1.85 px is physically sized |
-| bristles (Hog Flat) | 144 | enough rows across a 6 px-thick ferrule for overlapping streaks without exceeding the splat buffer at 96 substeps |
-| `capacity` | 1500 µm·px² | at `depositRate` 0.0075 per px at unit force, a loaded bristle has ~11 % left after 300 px: a stroke should visibly deplete |
-| `depositRate` | 0.0075 | see above; stacked rows give ≈80 µm films at full load (impasto-light) |
-| `pickupRate` | 0.32 | pickup from a 60 µm wet film is comparable to deposit, so a brush crossing wet paint gets dirty quickly |
-| `kCov` | 18 µm | a 18 µm film covers 63 %; thin scuffs let the weave show |
-| `grooveCap` | 60 µm | grooves cannot carve deeper than a typical stroke film |
-| `wetTau` | 150 s | real oils stay workable for hours/days; a studio setting so a session can show wet-into-wet and drying within minutes |
-| substrate relief | 22 / 40 / 65 / 5 µm | fine linen / medium linen / coarse cotton / smooth panel |
-| substep spacing | 0.75 px | below the smallest bristle radius so deposits are continuous |
-| substeps per batch / frame | 32 / 96 | a batch's bbox always fits the 1024² window; 96 covers ~72 px of travel per frame at 60 fps |
-| cell size | 16 px | ≥ 2 × max splat radius × 1.6 so a pixel only checks its own cell |
+| Parameter                  | Value               | Reasoning                                                                                                                       |
+| -------------------------- | ------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `pxPitchUm`                | 150 µm              | 2048 px ≈ 30 cm canvas; a hog hair (~150–200 µm) is about one pixel, so a bristle footprint of 0.75–1.85 px is physically sized |
+| bristles (Hog Flat)        | 144                 | enough rows across a 6 px-thick ferrule for overlapping streaks without exceeding the splat buffer at 96 substeps               |
+| `capacity`                 | 1500 µm·px²         | at `depositRate` 0.0075 per px at unit force, a loaded bristle has ~11 % left after 300 px: a stroke should visibly deplete     |
+| `depositRate`              | 0.0075              | see above; stacked rows give ≈80 µm films at full load (impasto-light)                                                          |
+| `pickupRate`               | 0.32                | pickup from a 60 µm wet film is comparable to deposit, so a brush crossing wet paint gets dirty quickly                         |
+| `kCov`                     | 18 µm               | a 18 µm film covers 63 %; thin scuffs let the weave show                                                                        |
+| `grooveCap`                | 60 µm               | grooves cannot carve deeper than a typical stroke film                                                                          |
+| `wetTau`                   | 150 s               | real oils stay workable for hours/days; a studio setting so a session can show wet-into-wet and drying within minutes           |
+| substrate relief           | 22 / 40 / 65 / 5 µm | fine linen / medium linen / coarse cotton / smooth panel                                                                        |
+| substep spacing            | 0.75 px             | below the smallest bristle radius so deposits are continuous                                                                    |
+| substeps per batch / frame | 32 / 96             | a batch's bbox always fits the 1024² window; 96 covers ~72 px of travel per frame at 60 fps                                     |
+| cell size                  | 16 px               | ≥ 2 × max splat radius × 1.6 so a pixel only checks its own cell                                                                |
 
 ### Explicitly NOT validated
 
-- **None of the visual output has been seen on a real GPU in this session.** The container's Chromium has no WebGPU adapter (checked with default Playwright launch and with `--enable-unsafe-webgpu --use-angle=swiftshader --use-vulkan=swiftshader --enable-features=Vulkan`, both headless modes). Shaders are only known to be *valid* (naga) and *portable* (MSL translation succeeds).
+- **None of the visual output has been seen on a real GPU in this session.** The container's Chromium has no WebGPU adapter (checked with default Playwright launch and with `--enable-unsafe-webgpu --use-angle=swiftshader --use-vulkan=swiftshader --enable-features=Vulkan`, both headless modes). Shaders are only known to be _valid_ (naga) and _portable_ (MSL translation succeeds).
 - No fps, latency or memory numbers exist. The targets in the roadmap are targets.
 - The groove kernel, the single-layer colour approximation and the displacement gain were chosen analytically; they may need retuning after the first look.
 - iOS Safari specifics (rgba16float storage writes, workgroup limits, memory pressure, `timestamp-query` absence) are handled defensively but not exercised.

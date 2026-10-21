@@ -2,7 +2,7 @@
 
 Tags: **[ESTABLISHED]** a published, widely used technique · **[APPROXIMATION]** a deliberate simplification we know the limits of · **[EXPERIMENTAL]** our own approach, not yet validated on hardware.
 
-Status values: *Accepted* (implemented in 0.1.0), *Proposed* (planned, not built).
+Status values: _Accepted_ (implemented in 0.1.0), _Proposed_ (planned, not built).
 
 ---
 
@@ -26,13 +26,13 @@ Shaders are authored in WGSL only. WGSL does **not** compile to Metal automatica
 
 **Decision.** Canvas state is a set of full-size textures (`canvas/CanvasState.ts`):
 
-| Texture | Format | Content |
-| --- | --- | --- |
-| `paint` | rgba16float | linear reflectance RGB of the film, A = coverage (0 = bare canvas) |
-| `height` | r32float | paint thickness in µm |
-| `phys` | rgba16float | wetness, viscosity, roughness, age |
-| `substrate` | rgba8unorm | weave relief, absorbency, fibre noise (static, seeded) |
-| `shade` | rgba16float | normal.xy, ambient occlusion (derived, rebuilt on dirty regions) |
+| Texture     | Format      | Content                                                            |
+| ----------- | ----------- | ------------------------------------------------------------------ |
+| `paint`     | rgba16float | linear reflectance RGB of the film, A = coverage (0 = bare canvas) |
+| `height`    | r32float    | paint thickness in µm                                              |
+| `phys`      | rgba16float | wetness, viscosity, roughness, age                                 |
+| `substrate` | rgba8unorm  | weave relief, absorbency, fibre noise (static, seeded)             |
+| `shade`     | rgba16float | normal.xy, ambient occlusion (derived, rebuilt on dirty regions)   |
 
 Only formats that are storage-writable in **core** WebGPU are written by compute (`rgba16float`, `r32float`, `rgba8unorm`). `r16float`/`rg16float` are not core storage formats and are avoided; no `read_write` storage textures are used. Height is 32-bit float to avoid banding in derived normals. **[ESTABLISHED]** (height-field paint, cf. IMPaSTo).
 
@@ -101,6 +101,7 @@ Deposit per pixel: contact kernel `(1 − t)²` normalised to the disc (∫ = π
 ## ADR-008 — Wet paint interaction: displacement, mixing, drying
 
 **Decision.**
+
 - `displace.wgsl`: per pixel, the contact-weighted bristle velocity defines a displacement (≤3 px/frame) scaled by the mobile fraction `wet·(1−viscosity)`; the mobile part of the film is back-traced one step (semi-Lagrangian, bilinear from the window snapshot) and recombined with the static part, pigment mixed by mass. **[APPROXIMATION]** (IMPaSTo-style height-field advection, one iteration).
 - `mixwet.wgsl`: 4-neighbour pigment diffusion gated by `min(wet_i, wet_j)·cov_j·mixGain`; levelling of very wet ridges via a Laplacian scaled by mobility. **[APPROXIMATION]**
 - `dry.wgsl`: `wet ← wet·exp(−dt/τ)`, `τ = wetTau·(0.5 + h/80 µm)`; viscosity `mix(0.92, 0.28, wet)`; roughness drifts towards the dry film value. Driven by **document time**, not wall time. **[APPROXIMATION]** (real oils dry over days; τ is a studio setting).
@@ -118,7 +119,7 @@ Deposit per pixel: contact kernel `(1 − t)²` normalised to the disc (∫ = π
 
 Per-bristle starting pigment is jittered between the two loaded pigments so two colours on one brush mix on the canvas, not in the tube.
 
-**Status.** Accepted. A two-plane K and S model per pigment is *Proposed*; it drops in without pipeline changes.
+**Status.** Accepted. A two-plane K and S model per pigment is _Proposed_; it drops in without pipeline changes.
 
 ---
 
@@ -128,7 +129,7 @@ Per-bristle starting pigment is jittered between the two loaded pigments so two 
 
 The lamp is fixed to the **studio**, not the canvas: its direction counter-rotates with the view so rotating the canvas under the lamp changes the raking light exactly as it would on a table.
 
-**Status.** Accepted. Minification uses a single bilinear tap (aliasing when zoomed out) — *Proposed*: supersampling or mips.
+**Status.** Accepted. Minification uses a single bilinear tap (aliasing when zoomed out) — _Proposed_: supersampling or mips.
 
 ---
 
@@ -136,7 +137,7 @@ The lamp is fixed to the **studio**, not the canvas: its direction counter-rotat
 
 **Context.** Replaying strokes to undo is deterministic but a stroke over wet paint depends on the drying clock and on everything before it; replay cost grows with history.
 
-**Decision.** `doc/TileHistory.ts` keeps an atlas (paint/height/phys) of 64×64 tiles. The first time a stroke touches a tile the tile is copied in (*pre*); at stroke end every touched tile is copied again (*post*). Undo/redo are texture copies. A slot budget (default 1024 tiles ≈ 80 MB) evicts the oldest records; a stroke whose snapshots overflow the budget invalidates the history rather than restore a wrong state. Stroke input history remains in the document, so replay-based reconstruction stays possible later. **[ESTABLISHED]**
+**Decision.** `doc/TileHistory.ts` keeps an atlas (paint/height/phys) of 64×64 tiles. The first time a stroke touches a tile the tile is copied in (_pre_); at stroke end every touched tile is copied again (_post_). Undo/redo are texture copies. A slot budget (default 1024 tiles ≈ 80 MB) evicts the oldest records; a stroke whose snapshots overflow the budget invalidates the history rather than restore a wrong state. Stroke input history remains in the document, so replay-based reconstruction stays possible later. **[ESTABLISHED]**
 
 **Status.** Accepted.
 
@@ -144,7 +145,7 @@ The lamp is fixed to the **studio**, not the canvas: its direction counter-rotat
 
 ## ADR-012 — Persistence in IndexedDB; OPFS deferred
 
-**Decision.** `doc/Persistence.ts` stores the document (metadata + full stroke history) and the **latest** snapshot of every painted tile, three planes concatenated and deflated with `CompressionStream`. Tiles are written after each stroke, after undo/redo and when the page is hidden. Reopening restores tiles directly (no replay) and rebuilds the shade buffer. **[ESTABLISHED]** OPFS with sync access handles is *Proposed* for larger documents.
+**Decision.** `doc/Persistence.ts` stores the document (metadata + full stroke history) and the **latest** snapshot of every painted tile, three planes concatenated and deflated with `CompressionStream`. Tiles are written after each stroke, after undo/redo and when the page is hidden. Reopening restores tiles directly (no replay) and rebuilds the shade buffer. **[ESTABLISHED]** OPFS with sync access handles is _Proposed_ for larger documents.
 
 **Status.** Accepted.
 
@@ -152,7 +153,7 @@ The lamp is fixed to the **studio**, not the canvas: its direction counter-rotat
 
 ## ADR-013 — Input policy
 
-**Decision.** (`packages/app/src/input/PointerCapture.ts`) A pen always paints (pressure, tilt, `azimuthAngle`/`altitudeAngle` when reported, coalesced events). Mouse paints with a fixed pressure. One finger paints until a pen has been seen on the device, then navigates (user-overridable). Two fingers always pan/zoom/rotate about their midpoint. `touch-action: none`, `overscroll-behavior: none`, selection and callouts disabled on the surface. Raw samples go through `stroke/StrokeScheduler.ts`, which resamples to fixed 0.75 px substeps independent of frame timing. **[ESTABLISHED]** No predicted-event ghost ribbon yet (*Proposed*).
+**Decision.** (`packages/app/src/input/PointerCapture.ts`) A pen always paints (pressure, tilt, `azimuthAngle`/`altitudeAngle` when reported, coalesced events). Mouse paints with a fixed pressure. One finger paints until a pen has been seen on the device, then navigates (user-overridable). Two fingers always pan/zoom/rotate about their midpoint. `touch-action: none`, `overscroll-behavior: none`, selection and callouts disabled on the surface. Raw samples go through `stroke/StrokeScheduler.ts`, which resamples to fixed 0.75 px substeps independent of frame timing. **[ESTABLISHED]** No predicted-event ghost ribbon yet (_Proposed_).
 
 **Status.** Accepted.
 
