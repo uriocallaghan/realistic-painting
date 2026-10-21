@@ -141,6 +141,37 @@ describe('reference renders', () => {
     expect(s.paintedPx).toBeGreaterThan(1000);
   }, 60_000);
 
+  it('glaze: thin alizarin over dry white stays transparent and saturated', async () => {
+    const c = new CpuPipeline({ width: 480, height: 240 });
+    c.stroke({
+      preset: HOG_FLAT,
+      size: 48,
+      load: white,
+      samples: sCurve(480, 240, { amp: 0, yc: 120, pMax: 0.9 }),
+    });
+    c.dry(3600);
+    const glaze = {
+      primary: 'alizarin-crimson',
+      secondary: null,
+      ratio: 0,
+      amount: 0.25,
+      wetness: 1,
+    };
+    c.stroke({
+      preset: HOG_FLAT,
+      size: 36,
+      load: glaze,
+      samples: sCurve(480, 240, { amp: 0, yc: 126, x0: 70, x1: 410, pMax: 0.6 }),
+      seed: 3,
+    });
+    await save('glaze', c, ['rendered', 'pigment']);
+    // In the middle of the glaze the colour must be a saturated red lighter than alizarin's masstone.
+    const q = 120 * 480 + 240;
+    const [r, g] = [c.paint[q * 4]!, c.paint[q * 4 + 1]!];
+    expect(r).toBeGreaterThan(g * 1.8);
+    expect(r).toBeGreaterThan(0.2);
+  }, 60_000);
+
   it('raking light reveals the relief', async () => {
     const c = new CpuPipeline({ width: 480, height: 320 });
     c.stroke({ preset: HOG_FLAT, size: 34, load: yellowBlue, samples: sCurve(480, 320) });

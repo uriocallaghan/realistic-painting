@@ -3,7 +3,7 @@ import type { Engine, SimParams, ViewMode } from '@linseed/engine';
 import { DEFAULT_SIM_PARAMS } from '@linseed/engine';
 import { screenToCanvas } from '@linseed/engine';
 import type { BrushState } from '../ui/Studio';
-import { makeTestStroke } from './testStroke';
+import { makeScenes, makeTestStroke } from './testStroke';
 import { Icons } from '../ui/icons';
 
 const MODES: ViewMode[] = ['rendered', 'height', 'pigment', 'wetness', 'normals'];
@@ -73,6 +73,42 @@ export function Lab(p: {
   };
   const setPass = (k: keyof SimParams['passes'], v: boolean) =>
     setParams({ passes: { ...params.passes, [k]: v } });
+
+  const feed = (
+    samples: ReturnType<typeof makeTestStroke>,
+    brushId: string,
+    size: number,
+    load: (typeof p.brush)['load'],
+  ) =>
+    new Promise<void>((resolve) => {
+      engine.beginStroke({ brushId, size, load }, samples[0]!);
+      const t0 = performance.now();
+      let i = 1;
+      const tick = () => {
+        const now = performance.now() - t0;
+        const batch: typeof samples = [];
+        while (i < samples.length && samples[i]!.t <= now) batch.push(samples[i++]!);
+        if (batch.length) engine.extendStroke(batch);
+        if (i < samples.length) requestAnimationFrame(tick);
+        else {
+          engine.endStroke();
+          resolve();
+        }
+      };
+      requestAnimationFrame(tick);
+    });
+
+  const runScene = async (id: string) => {
+    if (running) return;
+    const scene = makeScenes(engine.canvasWidth, engine.canvasHeight).find((s) => s.id === id);
+    if (!scene) return;
+    setRunning(true);
+    for (const st of scene.strokes) {
+      if (st.dryBefore) engine.advanceTime(st.dryBefore);
+      await feed(st.samples, p.brush.brushId, st.size, st.load);
+    }
+    setRunning(false);
+  };
 
   const runTestStroke = async () => {
     if (running) return;
@@ -188,6 +224,21 @@ export function Lab(p: {
         >
           {running ? 'Painting…' : 'Paint test stroke'}
         </button>
+      </div>
+
+      <h3>Reference scenes</h3>
+      <div className="checks">
+        {makeScenes(engine.canvasWidth, engine.canvasHeight).map((s) => (
+          <button
+            key={s.id}
+            className="btn label"
+            disabled={running}
+            onClick={() => void runScene(s.id)}
+            data-testid={`scene-${s.id}`}
+          >
+            {s.label}
+          </button>
+        ))}
       </div>
 
       <h3>Probe</h3>

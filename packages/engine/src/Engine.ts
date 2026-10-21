@@ -273,6 +273,13 @@ export class Engine {
     this.dirty = true;
   }
 
+  /** Advance document time by `seconds` and run the drying passes for it (Lab scenes). */
+  advanceTime(seconds: number): void {
+    this.doc.documentTime += seconds * 1000;
+    this.pipeline.tickDrying(seconds + 1, this.doc.documentTime / 1000);
+    this.dirty = true;
+  }
+
   get params(): SimParams {
     return this.pipeline.params;
   }

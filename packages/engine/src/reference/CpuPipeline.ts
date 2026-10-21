@@ -468,7 +468,15 @@ export class CpuPipeline {
         const mobSrc = clamp01(qsw * (1 - qsv));
         const hStatic = hq * (1 - mob);
         const hMobile = hs * mobSrc;
-        const hNew = hStatic + hMobile;
+        let hNew = hStatic + hMobile;
+        const press = clamp01(wsum) * mob * 0.3;
+        if (press > 1e-3) {
+          const lx = Math.min(w - 2, Math.max(1, px));
+          const ly = Math.min(h - 2, Math.max(1, py));
+          const lq = ly * w + lx;
+          const hm = 0.25 * (sH[lq + 1]! + sH[lq - 1]! + sH[lq + w]! + sH[lq - w]!);
+          hNew = mix(hNew, hm, press);
+        }
         let pig: RGB = [sP[q * 4]!, sP[q * 4 + 1]!, sP[q * 4 + 2]!];
         if (hMobile > 1e-3) pig = this.pigment.mix(pig, Math.max(hStatic, 1e-3), ps, hMobile);
         const cov = Math.max(sP[q * 4 + 3]!, pa * clamp01(hMobile / (hMobile + 2)));

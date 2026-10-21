@@ -16,6 +16,7 @@
 @group(0) @binding(10) var<storage, read> cellItems: array<u32>;
 
 const SQUEEZE: f32 = 60.0;
+const PRESS_LEVEL: f32 = 0.3;
 
 fn mobile_fraction(phys: vec4f) -> f32 {
   return clamp(phys.x * (1.0 - phys.y), 0.0, 1.0);
@@ -94,7 +95,16 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
   let mobSrc = mobile_fraction(qs);
   let hStatic = h * (1.0 - mob);
   let hMobile = hs * mobSrc;
-  let hNew = hStatic + hMobile;
+  var hNew = hStatic + hMobile;
+  // Compression: under firm contact the ferrule flattens wet relief
+  // (ridges of earlier strokes are pressed towards the local mean).
+  let press = clamp(wsum, 0.0, 1.0) * mob * PRESS_LEVEL;
+  if (press > 1e-3) {
+    let lq = clamp(lp, vec2i(1), U.rect.zw - 2);
+    let hm = 0.25 * (textureLoad(heightR, lq + vec2i(1, 0), 0).r + textureLoad(heightR, lq - vec2i(1, 0), 0).r
+                   + textureLoad(heightR, lq + vec2i(0, 1), 0).r + textureLoad(heightR, lq - vec2i(0, 1), 0).r);
+    hNew = mix(hNew, hm, press);
+  }
   var pig = paint.rgb;
   if (hMobile > 1e-3) {
     pig = pig_mix(paint.rgb, max(hStatic, 1e-3), ps.rgb, hMobile);

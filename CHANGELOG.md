@@ -12,7 +12,8 @@ Physical realism rounds, evaluated on a new CPU twin of the GPU pipeline (refere
 - Two-compartment bristles (reservoir + tip film): visible brush contamination, scraping by a sparse tip, gradual depletion; mass-conservation tests.
 - Kubelka–Munk thickness-dependent layering with per-pigment hiding power (glazes vs. opaque passes); `scatterLen` in the Lab; hiding stored in `phys.w`.
 - Dry-brush contact gate on surface tops when the tip runs empty; rate-dependent transfer (fast strokes lay thinner paint).
-- Key-light micro-shadows in the renderer; lateral squeeze term in wet displacement (stroke-edge ridges).
+- Key-light micro-shadows in the renderer; lateral squeeze term in wet displacement (stroke-edge ridges); compression of wet relief under firm contact.
+- Lab reference scenes (milestone, wet-on-wet, wet-on-dry, glaze) that mirror `tests/visual`, with document-time advance for the dry-before steps; glaze reference render.
 - Stray hairs and per-hair radius variation; bimodal two-pigment loading (colour ribbons).
 
 ### Changed
