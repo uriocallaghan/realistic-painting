@@ -88,3 +88,19 @@ Ten passes over the code, one area each (engine lifecycle, shader physics, brist
 - **The mixing depth question**: mixing the incoming paint with the whole wet film made a blue stroke over thick wet yellow come out yellow. Stirring into a layer about as thick as the deposit is closer to what a brush does; this is an approximation to be judged visually.
 - **Battery**: a painting app must not render idle frames. The engine now skips them; the Lab's fps therefore reads low when nothing moves, by design.
 - Open experiments, unchanged: height-aware contact, predicted-event ghost ribbon, two-plane K/S, OPFS, adaptive quality under frame pressure.
+
+## 2026-10-21 (evening) — seeing the stroke: physics rounds on the CPU twin
+
+The deployed site and WebGPU are both unreachable from the build container, so the engine got a CPU twin and five reference scenes. The first render was humbling: the milestone stroke was **almost invisible** (8 µm max, ~40 % of bristles touching). Everything below came from looking at images, changing one thing, and looking again.
+
+| Round | What the image showed                                            | Change                                                                         | Verified by                                |
+| ----- | ---------------------------------------------------------------- | ------------------------------------------------------------------------------ | ------------------------------------------ |
+| 1     | Faint hair lines, no film                                        | Capacity per bristle scaled with size (×4.7 at 34 px); length jitter 8 % → 3 % | height stats, `milestone-*.png`            |
+| 2     | Separate hairs, white gaps; white brush crossing red stays white | Soft top-hat kernel; reservoir+tip bristle model                               | `wet-on-wet-rendered.png`, transport tests |
+| 3     | Uniform tube-green, no ribbons; too bright                       | Bimodal per-bristle pigment ratio; refill 0.25, deposit 0.1; key 1.7           | `milestone-pigment.png`                    |
+| 4     | Thin layers instantly opaque; titanium white as weak as a glaze  | KM layer compositing with per-pigment hiding (`phys.w`)                        | glazing tests, `wet-on-dry-rendered.png`   |
+| 5     | Flat normals, ruler-straight edges                               | Grooves 0.14/cap 120; stray hairs; hair radius ±20 %                           | `milestone-normals.png`                    |
+| 6     | Stroke tail fades evenly, not broken                             | Dry-brush gate on surface tops; speed-dependent transfer                       | `depletion-rendered.png`                   |
+| 7     | Relief hard to read under raking light                           | Key-light micro-shadows; scraping pickup; lateral squeeze                      | `raking-rendered.png`                      |
+
+Still unverified on a GPU: all of it. The twin uses doubles, the shaders f32/f16; expect small drifts, not different behaviour. Open: the lateral squeeze ridge is barely visible at 150 µm/px and needs a hardware look; wet dragging of underlying paint is mostly carried by pickup+redeposit rather than bulk displacement.

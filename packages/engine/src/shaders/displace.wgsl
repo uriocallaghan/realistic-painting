@@ -15,6 +15,8 @@
 @group(0) @binding(9) var<storage, read> cellCount: array<u32>;
 @group(0) @binding(10) var<storage, read> cellItems: array<u32>;
 
+const SQUEEZE: f32 = 60.0;
+
 fn mobile_fraction(phys: vec4f) -> f32 {
   return clamp(phys.x * (1.0 - phys.y), 0.0, 1.0);
 }
@@ -33,7 +35,9 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
   let count = cellCount[cell];
   if (count == 0u) { return; }
 
-  // Weighted bristle velocity over this pixel.
+  // Weighted bristle velocity over this pixel, plus a squeeze term: the
+  // pressed tip pushes the mobile film outwards from under itself, which
+  // piles paint up at the edges of the stroke (the ridge of a brush mark).
   let pc = vec2f(p) + 0.5;
   var vel = vec2f(0.0);
   var wsum = 0.0;
@@ -45,8 +49,11 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     let r = g0.z * 1.6;
     let t = dot(d, d) / (r * r);
     if (t >= 1.0) { continue; }
-    let w = splat_kernel(t) * min(g0.w, 1.5);
-    vel = vel + g1.xy * w;
+    let f = min(g0.w, 1.5);
+    let w = splat_kernel(t) * f;
+    // outward push in px/s, strongest just outside the tip centre
+    let radial = d * (SQUEEZE * f * sqrt(t) / max(r, 0.5));
+    vel = vel + (g1.xy + radial) * w;
     wsum = wsum + w;
   }
   if (wsum < 1e-4) { return; }

@@ -341,7 +341,8 @@ export function stepLoad(
   }
   const free = Math.max(0, tipCap * TIP_OVERFILL - state.tipMass);
   const wetHeight = canvas.height * canvas.wet;
-  let pickup = preset.pickupRate * f * ds * wetHeight;
+  const fill = Math.min(1, Math.max(0, state.tipMass / tipCap));
+  let pickup = preset.pickupRate * (1 + 2 * (1 - fill)) * f * ds * wetHeight;
   pickup = Math.min(pickup, free, canvas.height * 0.5);
   if (pickup > 0) {
     const m = mix(state.tip, state.tipMass, canvas.pigment, pickup);

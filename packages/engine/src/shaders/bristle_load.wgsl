@@ -78,7 +78,10 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     // Pickup: wet paint under the tip migrates onto the tip film.
     let free = max(0.0, tipCap * TIP_OVERFILL - tipMass);
     let wetHeight = ch * cphys.x;
-    var pickup = pickupRate * force * ds * wetHeight;
+    // A tip with little paint on it scrapes: it lifts wet paint far more
+    // readily than a loaded one (which mostly slides on its own film).
+    let fill = clamp(tipMass / tipCap, 0.0, 1.0);
+    var pickup = pickupRate * (1.0 + 2.0 * (1.0 - fill)) * force * ds * wetHeight;
     pickup = min(pickup, min(free, ch * 0.5));
     if (pickup > 0.0) {
       tip = pig_mix(tip, tipMass, cp.rgb, pickup);

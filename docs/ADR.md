@@ -176,3 +176,31 @@ The lamp is fixed to the **studio**, not the canvas: its direction counter-rotat
 **Decision.** Substep resampling is input-only; bristle layout and jitter are seeded per stroke (`hash(docId) ^ undoCursor`); GPU passes use ordered gathers and no atomics; drying advances on document time. On the **same device** a stroke replays bit-identically. Across devices (different GPUs, FMA contraction, f16 storage rounding) results agree only within tolerance — which is why persistence and undo carry pixels, not just strokes. **[EXPERIMENTAL]** until verified on real hardware.
 
 **Status.** Accepted.
+
+## ADR-016 — A CPU twin of the GPU pipeline is the executable specification
+
+**Context.** The build environment has no WebGPU adapter and the deployed site is unreachable from it, yet physics decisions need to be _seen_, not reasoned about.
+**Decision.** `packages/engine/src/reference/CpuPipeline.ts` re-implements every pass (substrate, bristle transport, deposit, displace, mixwet, dry, shade, render) in TypeScript with the same formulas as the WGSL. `tests/visual` paints fixed scenarios (two-pigment milestone stroke, wet-on-wet, wet-on-dry, depletion, raking light) and writes PNGs; coarse physical assertions guard regressions. Every physics change lands in the shader and the twin together. [ESTABLISHED practice: reference implementation + golden renders]
+**Consequences.** Visual iteration without hardware; later, pixel-level WGSL↔TS parity checks on a real GPU. Cost: two implementations to keep in sync (the twin is ~700 lines).
+
+## ADR-017 — Two-compartment bristle: reservoir and tip film
+
+**Context.** With a single paint mass per bristle, picking up wet paint diluted into the whole reservoir (thousands of µm·px²), so a white brush crossing wet red never got dirty.
+**Decision.** Each bristle carries a reservoir of clean paint and a tip film (8 % of capacity) that is what touches the canvas. The tip deposits (`depositRate` per px), picks up wet paint, and is refilled from the reservoir at 25 % of its deficit per px. A sparse tip lifts (scrapes) up to 3× more. Capacity scales with brush size (235 µm·px² per px per bristle ≈ 22 µL for a 5 mm brush). [APPROXIMATION of the real distribution of paint along the hair]
+**Consequences.** Fast, visible contamination that cleans up as the reservoir refills; depletion over a few hundred px; mass conserved (unit tested).
+
+## ADR-018 — Optical thickness: Kubelka–Munk layers with per-pigment hiding power
+
+**Context.** Coverage alone made a 2 µm glaze over dry paint as opaque as 100 µm, and titanium white as transparent as alizarin.
+**Decision.** Each deposit is composited as a KM layer of finite optical thickness over the backing (ground where bare, existing paint otherwise): `pig_layer(rb, pig, t)` with the hyperbolic single-constant solution. Optical thickness = (deposit + stirred wet layer) × hiding / scatterLen (18 µm). Hiding power is a palette property (titanium white 2.6 … alizarin 0.35), carried by the tip and reservoir and stored per pixel in `phys.w` (which replaced the unused `age`). Coverage (`paint.a`, kCov 4 µm) is now purely spatial. [ESTABLISHED: KM two-flux theory; APPROXIMATION: unit scattering scaled by a scalar hiding factor on RGB bands]
+**Consequences.** Glazes, scumbles and opaque passes behave differently at no extra bandwidth; the `rgb-lite` A/B model implements the same interface with a lerp.
+
+## ADR-019 — Contact kernel, stray hairs and the dry-brush gate
+
+**Decision.** The bristle contact kernel is a soft top-hat (1 − t²) so neighbouring hairs overlap into a continuous film; 8 % of hairs are strays (offset outwards, slightly short) and hair radius varies ±20 % so edges are ragged. Deposit is gated by the surface's high points when the tip film is nearly empty: `gate = smoothstep(thr ± 0.15, surfaceTop)` with `thr = 1.1 − 1.3·fill`, where `surfaceTop` is the weave relief on thin paint and a flat 0.5 where thick paint has buried it. Transfer is rate-dependent: travel is scaled by `0.55 + 0.45 / (1 + speed/1200 px/s)`. [APPROXIMATION; the gate is a cheap stand-in for height-aware bristle contact]
+**Consequences.** Dry brushing emerges from an empty tip rather than from a separate brush; stroke endings break into filaments.
+
+## ADR-020 — Micro-shadows from the key light in the render pass
+
+**Decision.** The renderer marches four 1.5 px steps towards the key light over the height field and attenuates the key light where a ridge rises above the light's elevation (`1 − clamp(2.5·(rise − tan el), 0, 0.85)`). Ambient occlusion stays in the dirty-region shade pass; this term depends on the light direction and so belongs with the view. [ESTABLISHED: horizon-based shadowing]
+**Consequences.** Four unfiltered height reads per fragment; ridges read correctly under raking light.

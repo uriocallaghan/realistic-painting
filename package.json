@@ -1,7 +1,7 @@
 {
   "name": "linseed",
   "private": true,
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Linseed \u2014 a physical oil painting simulator for iPhone and iPad (PWA, WebGPU)",
   "type": "module",
   "workspaces": [

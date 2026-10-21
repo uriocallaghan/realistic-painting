@@ -2,6 +2,24 @@
 
 All notable changes to Linseed are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.3.0] — 2026-10-21
+
+Physical realism rounds, evaluated on a new CPU twin of the GPU pipeline (reference renders in `test-results/reference/` from `tests/visual`).
+
+### Added
+
+- `CpuPipeline` reference implementation and five reference scenes (milestone two-pigment stroke, wet-on-wet, wet-on-dry, depletion, raking light).
+- Two-compartment bristles (reservoir + tip film): visible brush contamination, scraping by a sparse tip, gradual depletion; mass-conservation tests.
+- Kubelka–Munk thickness-dependent layering with per-pigment hiding power (glazes vs. opaque passes); `scatterLen` in the Lab; hiding stored in `phys.w`.
+- Dry-brush contact gate on surface tops when the tip runs empty; rate-dependent transfer (fast strokes lay thinner paint).
+- Key-light micro-shadows in the renderer; lateral squeeze term in wet displacement (stroke-edge ridges).
+- Stray hairs and per-hair radius variation; bimodal two-pigment loading (colour ribbons).
+
+### Changed
+
+- Bristle capacity scales with brush size; length jitter 3 %; soft top-hat contact kernel; grooves 0.14 per splat (cap 120 µm); wet diffusion 0.15; lighting toned down.
+- Coverage (`kCov`) is spatial only (4 µm); opacity is optical (18 µm scattering length × hiding).
+
 ## [0.2.0] — 2026-10-21
 
 Ten review-and-fix rounds over the engine and the app, still without a GPU in the build environment. Each round was verified with typecheck, lint, naga shader validation, the unit suite and the Playwright shell suite.

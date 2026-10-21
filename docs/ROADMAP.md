@@ -18,11 +18,11 @@ Legend: ✅ done · 🟡 partial · ⬜ todo. "Done" means implemented and passi
 - ✅ 2.5D canvas state (paint, height µm, wetness/viscosity/roughness/age, substrate, shade)
 - ✅ Seeded procedural substrate with four presets
 - ✅ CPU bristle dynamics (spring–damper, splay, tilt, drag) — deterministic, unit tested
-- ✅ GPU paint transport per bristle: pickup, dirty brush, depletion
+- ✅ GPU paint transport per bristle: reservoir + tip film, pickup, dirty brush, scraping, depletion, rate-dependent transfer
 - ✅ Deterministic per-pixel deposit with coverage, wet mixing, zero-integral grooves
 - ✅ One brush: Hog Bristle Flat
 - ⬜ Height-aware bristle contact (relief pushes bristles)
-- ⬜ Per-pigment viscosity / body (impasto vs. thin paints)
+- ✅ Per-pigment hiding power (glazing vs. opaque); ⬜ per-pigment viscosity / body
 
 ## Phase 3 — Paint Interaction
 
@@ -41,7 +41,7 @@ Legend: ✅ done · 🟡 partial · ⬜ todo. "Done" means implemented and passi
 - ✅ Canvas microtexture, ACES tonemap, sRGB output
 - ✅ Rotatable studio light (fixed to the studio, counter-rotates with the view)
 - ✅ Debug views: height, pigment, wetness, normals
-- ⬜ Environment lighting / soft self-shadowing
+- ✅ Key-light micro-shadows · ⬜ environment lighting
 - ⬜ Progressive higher-quality AO when idle
 - ⬜ Minification quality when zoomed out (supersampling or mip chain)
 
@@ -49,6 +49,7 @@ Legend: ✅ done · 🟡 partial · ⬜ todo. "Done" means implemented and passi
 
 - ✅ Per-pass GPU timestamps (where `timestamp-query` exists), CPU frame time, memory estimate in the Lab
 - ✅ Scripted test stroke shared by Lab, GPU spec and benchmark
+- ✅ CPU twin of the pipeline with reference renders (`tests/visual`)
 - ✅ naga validation + MSL translation of every shader variant in CI
 - ✅ Exact tile-snapshot undo/redo with a memory budget
 - ✅ IndexedDB persistence with deflated tiles

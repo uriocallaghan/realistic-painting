@@ -411,8 +411,9 @@ export class CpuPipeline {
           if (t >= 1) continue;
           const wk = splatKernel(t) * f;
           const q = py * w + px;
-          this.velX[q]! += vx * wk;
-          this.velY[q]! += vy * wk;
+          const radial = (60 * f * Math.sqrt(t)) / Math.max(r, 0.5);
+          this.velX[q]! += (vx + dx * radial) * wk;
+          this.velY[q]! += (vy + dy * radial) * wk;
           this.velW[q]! += wk;
         }
       }
