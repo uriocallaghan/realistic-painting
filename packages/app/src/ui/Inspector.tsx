@@ -170,6 +170,22 @@ export function Inspector(p: {
       )}
       {kind === 'light' && (
         <>
+          <div className="row" style={{ gridTemplateColumns: '1fr auto' }}>
+            <span className="hint">Drag the dial in the corner, or fine-tune here.</span>
+            <button
+              className="btn label"
+              onClick={() => {
+                engine.setLight({
+                  azimuth: Math.PI * 0.75,
+                  elevation: Math.PI * 0.28,
+                  intensity: 1,
+                });
+                tick((n) => n + 1);
+              }}
+            >
+              Reset light
+            </button>
+          </div>
           <Slider
             label="Direction"
             value={((engine.light.azimuth % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2)}

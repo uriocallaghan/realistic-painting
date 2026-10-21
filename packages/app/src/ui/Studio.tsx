@@ -7,7 +7,7 @@ import { TopBar } from './TopBar';
 import { Dock, type InspectorKind } from './Dock';
 import { Inspector } from './Inspector';
 import { LightDial } from './LightDial';
-import { Menu } from './Menu';
+import { Menu, type NewPaintingSpec } from './Menu';
 import { Lab } from '../lab/Lab';
 import { exportPng } from './exportPng';
 import { BrushCursor } from './BrushCursor';
@@ -299,6 +299,7 @@ export function Studio({
   }, [engine, lab]);
 
   const onExport = useCallback(async () => {
+    if (engine.isPainting) engine.endStroke();
     showToast('Rendering export…');
     try {
       const px = await engine.exportPixels();
@@ -310,12 +311,28 @@ export function Studio({
     }
   }, [engine, showToast]);
 
-  const onNew = useCallback(async () => {
-    await engine.newDocument(undefined, 'Untitled Painting');
-    fitView();
-    setMenuOpen(false);
-    showToast('New canvas');
-  }, [engine, fitView, showToast]);
+  const onNew = useCallback(
+    async (spec: NewPaintingSpec) => {
+      setMenuOpen(false);
+      await engine.newDocument(
+        { width: spec.size, height: spec.size, substratePreset: spec.substrate },
+        spec.title,
+      );
+      fitView();
+      showToast(`New ${spec.size} px canvas`);
+    },
+    [engine, fitView, showToast],
+  );
+
+  const onDelete = useCallback(
+    async (id: string) => {
+      const wasCurrent = id === engine.doc.id;
+      await engine.deleteDocument(id);
+      if (wasCurrent) fitView();
+      showToast('Painting deleted');
+    },
+    [engine, fitView, showToast],
+  );
 
   const onOpen = useCallback(
     async (id: string) => {
@@ -358,6 +375,8 @@ export function Studio({
           toggleLab={toggleLab}
           onNew={onNew}
           onOpen={onOpen}
+          onDelete={onDelete}
+          onRename={(t) => engine.setTitle(t)}
           onClose={() => setMenuOpen(false)}
         />
       )}

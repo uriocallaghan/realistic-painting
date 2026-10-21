@@ -521,6 +521,34 @@ export class Engine {
     this.emit('change');
   }
 
+  /** Rename the current painting. */
+  setTitle(title: string): void {
+    const t = title.trim().slice(0, 80) || 'Untitled Painting';
+    if (t === this.doc.title) return;
+    this.doc.title = t;
+    this.doc.modifiedAt = Date.now();
+    this.scheduleDocSave();
+    this.emit('change');
+  }
+
+  listDocuments() {
+    return this.persistence ? this.persistence.listDocuments() : Promise.resolve([]);
+  }
+
+  /** Delete a painting from local storage. Deleting the current one starts a fresh canvas. */
+  async deleteDocument(id: string): Promise<void> {
+    if (!this.persistence) return;
+    if (id === this.doc.id) {
+      if (this.activeStroke) this.endStroke();
+      await this.persistChain;
+      await this.persistence.deleteDocument(id);
+      await this.newDocument({ ...this.doc.canvas }, 'Untitled Painting');
+      return;
+    }
+    await this.persistence.deleteDocument(id);
+    this.emit('change');
+  }
+
   async loadDocument(id: string): Promise<boolean> {
     if (!this.persistence) return false;
     if (this.activeStroke) this.endStroke();

@@ -60,6 +60,11 @@ export const Icons = {
       <path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5" />
     </I>
   ),
+  trash: () => (
+    <I label="trash">
+      <path d="M5 7h14M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3" />
+    </I>
+  ),
   close: () => (
     <I label="close">
       <path d="M6 6l12 12M18 6L6 18" />
