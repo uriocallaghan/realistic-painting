@@ -127,6 +127,7 @@ export function Studio({
       readFrame: () => engine.readFrame(),
       exportPixels: () => engine.exportPixels(),
       stats: () => engine.stats,
+      paintVolume: () => engine.paintVolume(),
       diagnostics: () => ({
         events: [...engine.diagnostics.events],
         errorCount: engine.diagnostics.errorCount,

@@ -8,6 +8,7 @@ import {
   pointerStroke,
   readFrame,
   strokes,
+  paintVolume,
 } from './harness';
 import { CpuPipeline } from '../../packages/engine/src/reference/CpuPipeline';
 import { brushById } from '../../packages/engine/src/brush/presets';
@@ -79,6 +80,7 @@ test('touch, pen and pencil pressure all paint; two fingers navigate instead', a
   expect(await strokes(page)).toBe(1);
   const t1 = await readFrame(page);
   expect(diffPixels(base, t1)).toBeGreaterThan(500);
+  const volBase = await paintVolume(page);
 
   await pointerStroke(page, {
     type: 'pen',
@@ -90,6 +92,7 @@ test('touch, pen and pencil pressure all paint; two fingers navigate instead', a
   });
   const light = await readFrame(page);
   const lightPx = diffPixels(t1, light);
+  const volAfterLight = await paintVolume(page);
   await pointerStroke(page, {
     type: 'pen',
     from: [520, 520],
@@ -100,9 +103,16 @@ test('touch, pen and pencil pressure all paint; two fingers navigate instead', a
   });
   const heavy = await readFrame(page);
   const heavyPx = diffPixels(light, heavy);
+  const volAfterHeavy = await paintVolume(page);
   expect(await strokes(page)).toBe(3);
   expect(lightPx).toBeGreaterThan(100);
-  expect(heavyPx).toBeGreaterThan(lightPx * 1.3);
+  expect(heavyPx).toBeGreaterThan(100);
+  // Pressure is a physical quantity: the heavy stroke deposits more volume
+  // (a wider contact and a thicker film), whatever the runner's timing.
+  const lightVol = volAfterLight - volBase;
+  const heavyVol = volAfterHeavy - volAfterLight;
+  console.log(`pen pressure: light ${lightVol.toFixed(0)}, heavy ${heavyVol.toFixed(0)}`);
+  expect(heavyVol).toBeGreaterThan(lightVol * 1.5);
 
   // pointercancel still records what was painted so far
   await pointerStroke(page, {
@@ -226,6 +236,7 @@ test('GPU and CPU twin agree on the milestone stroke', async ({ page }) => {
 });
 
 test('all eight brushes paint on the GPU and look different', async ({ page }) => {
+  test.setTimeout(900_000); // eight strokes on a software GPU
   await openStudio(page);
   const ids = await page.evaluate(
     () =>

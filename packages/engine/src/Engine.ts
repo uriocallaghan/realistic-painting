@@ -794,6 +794,20 @@ export class Engine {
     return out;
   }
 
+  /**
+   * Total paint volume on the canvas: the sum of the height plane in µm·px².
+   * A physical quantity for tests (a heavier stroke deposits more volume).
+   */
+  async paintVolume(): Promise<number> {
+    const all = Array.from({ length: this.canvasState.tileCount }, (_, i) => i);
+    let sum = 0;
+    for (const t of await this.readTiles(all)) {
+      const h = new Float32Array(t.height);
+      for (let y = 0; y < t.h; y++) for (let x = 0; x < t.w; x++) sum += h[y * 64 + x]!;
+    }
+    return sum;
+  }
+
   /** Tile autosaves are serialised so an older readback can never overwrite a newer one. */
   private persistChain: Promise<void> = Promise.resolve();
 

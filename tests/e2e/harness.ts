@@ -80,6 +80,15 @@ export async function strokes(page: Page): Promise<number> {
   return parseInt(/(\d+) strokes?/.exec(t)?.[1] ?? '0', 10);
 }
 
+/** Total deposited paint volume (sum of the height plane), a physical measure. */
+export async function paintVolume(page: Page): Promise<number> {
+  return page.evaluate(() =>
+    (
+      window as unknown as { __linseed: { paintVolume(): Promise<number> } }
+    ).__linseed.paintVolume(),
+  );
+}
+
 /** Paint through the engine directly (no pointer events). */
 export async function paint(
   page: Page,

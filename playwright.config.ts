@@ -25,6 +25,9 @@ const projects: Project[] = gpu
         // software GPU and render into an offscreen texture (?headless=1). Runs in CI.
         name: 'gpu-swiftshader',
         testMatch: /.*\.gpu\.spec\.ts/,
+        // Software rasterisation on a two-core CI runner is several times slower
+        // than a laptop; every stroke of the real engine goes through it.
+        timeout: 420_000,
         use: {
           ...devices['Desktop Chrome'],
           viewport: { width: 1280, height: 800 },
