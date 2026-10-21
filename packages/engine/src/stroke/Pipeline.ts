@@ -480,7 +480,8 @@ export class Pipeline {
 
     // ---- cell grid (circle radius × 1.6 so the displacement pass can reuse it)
     this.cellCountCpu.fill(0, 0, nCells);
-    const cellOf = (i: number, visit: (cell: number) => void) => {
+    const cc = this.cellCountCpu;
+    for (let i = 0; i < count; i++) {
       const o = i * SPLAT_FLOATS;
       const x = g[o]! - rect.x;
       const y = g[o + 1]! - rect.y;
@@ -489,18 +490,29 @@ export class Pipeline {
       const cy0 = Math.max(0, Math.floor((y - r) / CELL_SIZE));
       const cx1 = Math.min(cols - 1, Math.floor((x + r) / CELL_SIZE));
       const cy1 = Math.min(rows - 1, Math.floor((y + r) / CELL_SIZE));
-      for (let cy = cy0; cy <= cy1; cy++) for (let cx = cx0; cx <= cx1; cx++) visit(cy * cols + cx);
-    };
-    for (let i = 0; i < count; i++) cellOf(i, (cell) => this.cellCountCpu[cell]!++);
+      for (let cy = cy0; cy <= cy1; cy++) for (let cx = cx0; cx <= cx1; cx++) cc[cy * cols + cx]!++;
+    }
     let total = 0;
     for (let cIdx = 0; cIdx < nCells; cIdx++) {
       this.cellStartCpu[cIdx] = total;
       this.cellCursor[cIdx] = total;
-      total += this.cellCountCpu[cIdx]!;
+      total += cc[cIdx]!;
     }
     if (total > MAX_CELL_ITEMS) return null;
-    for (let i = 0; i < count; i++)
-      cellOf(i, (cell) => (this.cellItemsCpu[this.cellCursor[cell]!++] = i));
+    const cur = this.cellCursor;
+    const items = this.cellItemsCpu;
+    for (let i = 0; i < count; i++) {
+      const o = i * SPLAT_FLOATS;
+      const x = g[o]! - rect.x;
+      const y = g[o + 1]! - rect.y;
+      const r = g[o + 2]! * 1.6 + 0.5;
+      const cx0 = Math.max(0, Math.floor((x - r) / CELL_SIZE));
+      const cy0 = Math.max(0, Math.floor((y - r) / CELL_SIZE));
+      const cx1 = Math.min(cols - 1, Math.floor((x + r) / CELL_SIZE));
+      const cy1 = Math.min(rows - 1, Math.floor((y + r) / CELL_SIZE));
+      for (let cy = cy0; cy <= cy1; cy++)
+        for (let cx = cx0; cx <= cx1; cx++) items[cur[cy * cols + cx]!++] = i;
+    }
 
     // ---- uploads (ordered before this batch's submit)
     const be = this.backend;

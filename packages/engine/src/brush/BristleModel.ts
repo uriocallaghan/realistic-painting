@@ -197,7 +197,7 @@ export class BrushSimulator {
       const fan = 1 + splay * st.p;
       // Tilt leans the tips slightly away from the barrel and loads the
       // leading side. Kept small so the mark stays under the pen tip.
-      const tiltMag = Math.hypot(st.tiltX, st.tiltY);
+      const tiltMag = Math.sqrt(st.tiltX * st.tiltX + st.tiltY * st.tiltY);
       const leanX = st.tiltX * this.len * 0.15;
       const leanY = st.tiltY * this.len * 0.15;
 
@@ -229,9 +229,10 @@ export class BrushSimulator {
         // A bristle cannot stretch beyond its length from the root.
         const ex = px - gx;
         const ey = py - gy;
-        const e = Math.hypot(ex, ey);
+        const e2 = ex * ex + ey * ey;
         const maxLag = this.len * 0.25;
-        if (e > maxLag) {
+        if (e2 > maxLag * maxLag) {
+          const e = Math.sqrt(e2);
           px = gx + (ex / e) * maxLag;
           py = gy + (ey / e) * maxLag;
         }

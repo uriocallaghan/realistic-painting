@@ -153,13 +153,11 @@ input {
   display: flex;
   align-items: center;
   gap: 2px;
-  background: rgba(35, 35, 38, 0.92);
+  background: rgba(35, 35, 38, 0.97);
   border: 1px solid var(--line);
   border-radius: var(--radius);
   padding: 3px;
   box-shadow: var(--shadow);
-  backdrop-filter: saturate(140%) blur(10px);
-  -webkit-backdrop-filter: saturate(140%) blur(10px);
 }
 .title {
   font-size: 13px;
@@ -230,13 +228,11 @@ input {
   display: flex;
   align-items: center;
   gap: 2px;
-  background: rgba(35, 35, 38, 0.92);
+  background: rgba(35, 35, 38, 0.97);
   border: 1px solid var(--line);
   border-radius: 18px;
   padding: 4px;
   box-shadow: var(--shadow);
-  backdrop-filter: saturate(140%) blur(10px);
-  -webkit-backdrop-filter: saturate(140%) blur(10px);
   max-width: calc(100vw - 24px);
 }
 .dock .sep {
@@ -303,8 +299,6 @@ input {
   border-radius: var(--radius);
   padding: 14px 16px 12px;
   box-shadow: var(--shadow);
-  backdrop-filter: saturate(140%) blur(12px);
-  -webkit-backdrop-filter: saturate(140%) blur(12px);
   animation: rise 0.16s ease-out;
 }
 @keyframes rise {

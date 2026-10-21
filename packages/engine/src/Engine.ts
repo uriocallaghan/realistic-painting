@@ -105,6 +105,7 @@ export class Engine {
   private activePreset: BrushPreset | null = null;
   private strokeRect: Rect | null = null;
   private splatScratch = new Float32Array(256 * MAX_SUBSTEPS_PER_BATCH * SPLAT_FLOATS);
+  private stepDsScratch = new Float32Array(MAX_SUBSTEPS_PER_BATCH);
   private surfaceW = 1;
   private surfaceH = 1;
   private lastNow = 0;
@@ -328,8 +329,13 @@ export class Engine {
     const timings: Promise<Map<string, number> | null>[] = [];
     let splats = 0;
     if (this.activeStroke && this.sim) {
+      // Fast sweeps queue more substeps than one frame processes: catch up
+      // with a second batch set rather than let the paint trail the pen.
       const steps = this.scheduler.take();
       splats = this.processSubsteps(steps, timings);
+      if (this.scheduler.pending > this.scheduler.opts.maxPerFrame) {
+        splats += this.processSubsteps(this.scheduler.take(), timings);
+      }
       if (splats > 0) this.dirty = true;
     }
     if (this.pipeline.tickDrying(dtWall, this.doc.documentTime / 1000)) this.dirty = true;
@@ -389,12 +395,13 @@ export class Engine {
       const chunk = steps.slice(i, i + MAX_SUBSTEPS_PER_BATCH);
       const geom = this.sim.step(chunk, this.splatScratch);
       if (!geom.count || !geom.bbox) continue;
-      const stepDs = new Float32Array(MAX_SUBSTEPS_PER_BATCH);
+      const stepDs = this.stepDsScratch;
+      stepDs.fill(0);
       let dt = 0;
-      chunk.forEach((st, k) => {
-        stepDs[k] = st.ds;
-        dt += st.dt;
-      });
+      for (let k = 0; k < chunk.length; k++) {
+        stepDs[k] = chunk[k]!.ds;
+        dt += chunk[k]!.dt;
+      }
       const run = this.pipeline.runBatch(
         {
           geom: geom.data,
