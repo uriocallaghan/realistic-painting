@@ -46,6 +46,13 @@ export function Menu(p: {
   }, [p.engine, p.persistence, view]);
 
   const a = p.engine.caps.adapter;
+  const nav = navigator as Navigator & { standalone?: boolean };
+  const isIOS =
+    /iP(hone|ad|od)/.test(navigator.userAgent) ||
+    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const standalone =
+    nav.standalone === true ||
+    (typeof matchMedia === 'function' && matchMedia('(display-mode: standalone)').matches);
 
   if (view === 'new') {
     return (
@@ -214,6 +221,18 @@ export function Menu(p: {
             <span>pan</span>
             <span>⌥click</span>
             <span>probe (Lab)</span>
+          </div>
+        </>
+      )}
+      {isIOS && !standalone && (
+        <>
+          <h4>Install</h4>
+          <div className="about">
+            <span>Add Linseed to your Home Screen</span>
+            <span className="sub">
+              Share ⬆ → "Add to Home Screen". You get the full screen, no browser bars, and it works
+              offline.
+            </span>
           </div>
         </>
       )}

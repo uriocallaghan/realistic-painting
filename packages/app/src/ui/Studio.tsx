@@ -100,11 +100,49 @@ export function Studio({
   useEffect(() => engine.on('change', () => bump((n) => n + 1)), [engine]);
   useEffect(
     () =>
-      engine.on('lost', () =>
-        showToast('GPU device lost — reload to continue (your work is saved).'),
-      ),
+      engine.on('lost', () => {
+        showToast('GPU device lost — recovering…');
+        void engine.recover().then((ok) => {
+          if (ok) showToast('Recovered from local storage.');
+          else showToast('Could not recover the GPU — reload the page (your work is saved).');
+        });
+      }),
     [engine, showToast],
   );
+
+  // Keep the screen awake while painting (iOS 16.4+, Chrome).
+  useEffect(() => {
+    let lock: { release(): Promise<void> } | null = null;
+    const nav = navigator as Navigator & {
+      wakeLock?: {
+        request(type: 'screen'): Promise<{
+          release(): Promise<void>;
+          addEventListener(t: 'release', cb: () => void): void;
+        }>;
+      };
+    };
+    const acquire = async () => {
+      if (lock || !nav.wakeLock || document.visibilityState !== 'visible') return;
+      try {
+        const l = await nav.wakeLock.request('screen');
+        l.addEventListener('release', () => {
+          if (lock === l) lock = null;
+        });
+        lock = l;
+      } catch {
+        /* denied or unsupported */
+      }
+    };
+    const onVis = () => {
+      if (document.visibilityState === 'visible') void acquire();
+    };
+    void acquire();
+    document.addEventListener('visibilitychange', onVis);
+    return () => {
+      document.removeEventListener('visibilitychange', onVis);
+      void lock?.release();
+    };
+  }, []);
 
   // ---- view helpers
   const fitView = useCallback(() => {

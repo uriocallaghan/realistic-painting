@@ -24,7 +24,12 @@ import { DEFAULT_SIM_PARAMS, type SimParams } from './stroke/SimParams';
 import { StrokeScheduler } from './stroke/StrokeScheduler';
 import { BrushSimulator, SPLAT_FLOATS, type Substep } from './brush/BristleModel';
 import { brushById, type BrushPreset } from './brush/presets';
-import { pigmentModels, type PigmentModel, type RGB } from './pigment/PigmentModel';
+import {
+  pigmentModels,
+  kmLite as kmLiteDefault,
+  type PigmentModel,
+  type RGB,
+} from './pigment/PigmentModel';
 import { pigmentById } from './pigment/palette';
 import { Renderer, type ViewMode, type ViewTransform } from './render/Renderer';
 import { TileHistory } from './doc/TileHistory';
@@ -66,7 +71,8 @@ export interface StrokeStart {
 type Listener = () => void;
 
 export class Engine {
-  readonly caps: GpuCapabilities;
+  backend: GpuBackend;
+  caps: GpuCapabilities;
   doc: PaintingDocument;
   private _view: ViewTransform = { scale: 1, rotation: 0, tx: 0, ty: 0 };
   private _viewMode: ViewMode = 'rendered';
@@ -110,13 +116,15 @@ export class Engine {
   private lostReason: string | null = null;
 
   private constructor(
-    readonly backend: GpuBackend,
+    backend: GpuBackend,
+    private readonly canvasEl: HTMLCanvasElement,
     private readonly persistence: Persistence | null,
     doc: PaintingDocument,
     private readonly historyBudget: number,
     pigment: PigmentModel,
     params: SimParams,
   ) {
+    this.backend = backend;
     this.caps = backend.caps;
     this.doc = doc;
     this.scheduler = new StrokeScheduler({
@@ -124,6 +132,7 @@ export class Engine {
       maxPerFrame: params.maxSubstepsPerFrame,
     });
     this.canvasState = new CanvasState(backend, doc.canvas);
+    this.pigmentModelRef = pigment;
     this.pipeline = new Pipeline(backend, this.canvasState, pigment, params);
     this.renderer = new Renderer(backend, this.canvasState);
     this.history = new TileHistory(backend, this.canvasState, historyBudget);
@@ -158,6 +167,7 @@ export class Engine {
     const doc = opts.document ?? createEmptyDocument();
     const engine = new Engine(
       backend,
+      opts.canvas,
       opts.persistence ?? null,
       doc,
       opts.historyBudgetTiles ?? 1024,
@@ -171,7 +181,7 @@ export class Engine {
 
   /* ------------------------------------------------------------ events */
 
-  on(event: 'change' | 'lost' | 'saved', cb: Listener): () => void {
+  on(event: 'change' | 'lost' | 'recovered' | 'saved', cb: Listener): () => void {
     let set = this.listeners.get(event);
     if (!set) this.listeners.set(event, (set = new Set()));
     set.add(cb);
@@ -184,6 +194,43 @@ export class Engine {
 
   get deviceLost(): string | null {
     return this.lostReason;
+  }
+
+  /**
+   * After `device.lost` (iOS does this when the tab was backgrounded under
+   * memory pressure): request a new device, rebuild every GPU resource and
+   * restore the painting from local storage. The stroke in progress is lost.
+   */
+  async recover(): Promise<boolean> {
+    if (!this.lostReason || this.destroyed) return false;
+    try {
+      const backend = await WebGpuBackend.create({ canvas: this.canvasEl });
+      this.backend = backend;
+      this.caps = backend.caps;
+      backend.onLost((reason) => {
+        this.lostReason = reason;
+        this.emit('lost');
+      });
+      this.sim = null;
+      this.activeStroke = null;
+      this.activePreset = null;
+      this.scheduler.reset();
+      this.canvasState = new CanvasState(backend, this.doc.canvas);
+      this.pipeline = new Pipeline(backend, this.canvasState, this.pigmentModelRef, this.params);
+      this.renderer = new Renderer(backend, this.canvasState);
+      this.history = new TileHistory(backend, this.canvasState, this.historyBudget);
+      this.lostReason = null;
+      this.lastNow = 0;
+      backend.configureSurface(this.surfaceW, this.surfaceH);
+      const tiles = this.persistence ? await this.persistence.loadTiles(this.doc.id) : [];
+      await this.installDocument(this.doc, tiles);
+      this.emit('recovered');
+      this.emit('change');
+      return true;
+    } catch (err) {
+      console.error('[linseed] recovery failed', err);
+      return false;
+    }
   }
 
   /* ------------------------------------------------------------ config */
@@ -240,7 +287,9 @@ export class Engine {
   }
 
   setPigmentModel(id: PigmentModel['id']): void {
+    this.pigmentModelRef = pigmentModels[id];
     this.pipeline.setPigmentModel(pigmentModels[id]);
+    this.dirty = true;
   }
 
   get light(): StudioLight {
@@ -432,6 +481,8 @@ export class Engine {
   private get pigment(): PigmentModel {
     return this.pipeline.pigmentModel;
   }
+
+  private pigmentModelRef: PigmentModel = kmLiteDefault;
 
   extendStroke(samples: readonly StrokeSample[]): void {
     if (!this.activeStroke) return;

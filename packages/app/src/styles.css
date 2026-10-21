@@ -44,6 +44,7 @@ body,
 body {
   position: fixed;
   inset: 0;
+  touch-action: manipulation;
   -webkit-user-select: none;
   user-select: none;
   -webkit-touch-callout: none;
