@@ -62,9 +62,9 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
   // Displacement is a fraction of the brush travel during this batch,
   // capped so repeated batches cannot shear the film apart.
   let dt = U.params0.y;
-  var disp = vel * dt * mob * 0.35;
+  var disp = vel * dt * mob * 0.5;
   let dl = length(disp);
-  if (dl > 2.0) { disp = disp * (2.0 / dl); }
+  if (dl > 3.0) { disp = disp * (3.0 / dl); }
   let src = vec2f(lp) + 0.5 - disp;
   let s0 = clamp(vec2i(floor(src - 0.5)), vec2i(0), U.rect.zw - 2);
   let f = clamp(src - 0.5 - vec2f(s0), vec2f(0.0), vec2f(1.0));

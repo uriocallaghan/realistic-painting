@@ -15,7 +15,16 @@
  * Approximation: contact is computed against a flat canvas — the painted
  * relief does not push bristles yet (see docs/ROADMAP.md).
  */
-import type { BrushPreset } from './presets';
+import type { BrushLoad } from '@linseed/schema';
+import {
+  brushCapacity,
+  REFILL_RATE,
+  TIP_FRACTION,
+  TIP_OVERFILL,
+  type BrushPreset,
+} from './presets';
+import type { PigmentModel, RGB } from '../pigment/PigmentModel';
+import { pigmentById } from '../pigment/palette';
 import { clamp, mulberry32 } from '../util/random';
 
 export interface Substep {
@@ -44,6 +53,8 @@ export interface BristleLayout {
   stiffness: Float32Array;
   /** per-bristle pigment ratio jitter (secondary fraction offset) */
   mixJitter: Float32Array;
+  /** per-bristle footprint radius factor (hair thickness varies) */
+  radius: Float32Array;
   count: number;
 }
 
@@ -62,6 +73,7 @@ export function makeLayout(preset: BrushPreset, size: number, seed: number): Bri
   const lenDelta = new Float32Array(n);
   const stiffness = new Float32Array(n);
   const mixJitter = new Float32Array(n);
+  const radius = new Float32Array(n);
   const len = size * preset.lengthFactor;
   let i = 0;
   for (let r = 0; r < rows && i < n; r++) {
@@ -77,6 +89,14 @@ export function makeLayout(preset: BrushPreset, size: number, seed: number): Bri
       lenDelta[i] = (rnd() - 0.5) * 2 * preset.lengthJitter * len - edge * edge * 0.04 * len;
       stiffness[i] = preset.stiffness * (0.8 + rnd() * 0.4);
       mixJitter[i] = (rnd() - 0.5) * 0.5;
+      radius[i] = 0.8 + rnd() * 0.4;
+      // Stray hairs: a few bristles stick out sideways and are a little
+      // short, so the stroke edge is ragged instead of ruler-straight.
+      if (rnd() < 0.08) {
+        u[i]! += Math.sign(u[i]!) * (0.6 + rnd() * 1.2);
+        v[i]! += Math.sign(v[i]!) * (0.3 + rnd() * 0.6);
+        lenDelta[i]! -= 0.4 + rnd() * 1.2;
+      }
       i++;
     }
   }
@@ -87,7 +107,7 @@ export function makeLayout(preset: BrushPreset, size: number, seed: number): Bri
       lenDelta[k]! -= eu * eu * 0.25 * len;
     }
   }
-  return { u, v, lenDelta, stiffness, mixJitter, count: n };
+  return { u, v, lenDelta, stiffness, mixJitter, radius, count: n };
 }
 
 export interface SplatGeometry {
@@ -156,7 +176,7 @@ export class BrushSimulator {
     const n = this.layout.count;
     const need = steps.length * n * SPLAT_FLOATS;
     const data = out && out.length >= need ? out : new Float32Array(need);
-    const { u, v, lenDelta, stiffness } = this.layout;
+    const { u, v, lenDelta, stiffness, radius } = this.layout;
     const { damping, friction, splay, tipRadius, tipRadiusGain } = this.preset;
     let count = 0;
     let bx0 = Infinity;
@@ -242,7 +262,7 @@ export class BrushSimulator {
         this.vy[i] = vy;
 
         if (force > 0) {
-          const r = tipRadius + tipRadiusGain * Math.min(1, force);
+          const r = (tipRadius + tipRadiusGain * Math.min(1, force)) * radius[i]!;
           const o = count * SPLAT_FLOATS;
           data[o] = px;
           data[o + 1] = py;
@@ -269,10 +289,16 @@ export class BrushSimulator {
 /* ------------------------------------------------------------------ */
 
 export interface LoadState {
-  /** paint mass carried, µm·px² */
+  /** clean paint up the hair, µm·px² */
   load: number;
-  /** linear reflectance of the carried paint */
+  /** linear reflectance of the reservoir paint */
   pigment: [number, number, number];
+  /** hiding power of the reservoir paint */
+  hiding: number;
+  /** paint on the tip film, µm·px² (this is what touches the canvas) */
+  tipMass: number;
+  tip: [number, number, number];
+  tipHiding: number;
   wet: number;
 }
 
@@ -280,6 +306,7 @@ export interface CanvasSample {
   height: number;
   wet: number;
   pigment: [number, number, number];
+  hiding: number;
 }
 
 export interface LoadStepResult {
@@ -288,39 +315,97 @@ export interface LoadStepResult {
 }
 
 /**
- * One bristle, one substep: how much paint leaves the bristle and how much
- * wet paint it picks up. Mirrors `bristle_load.wgsl` exactly.
+ * One bristle, one substep: refill the tip from the reservoir, pick wet paint
+ * up into the tip, deposit from the tip. Mirrors `bristle_load.wgsl` exactly.
  */
 export function stepLoad(
   state: LoadState,
   preset: BrushPreset,
+  capacity: number,
   force: number,
   ds: number,
   canvas: CanvasSample,
-  mix: (
-    a: readonly [number, number, number],
-    wa: number,
-    b: readonly [number, number, number],
-    wb: number,
-  ) => readonly [number, number, number],
+  mix: (a: RGB, wa: number, b: RGB, wb: number) => RGB,
 ): LoadStepResult {
   if (force <= 0) return { deposit: 0, pickup: 0 };
   const f = Math.min(1.5, force);
-  // Pickup: wet paint under the tip migrates onto the bristle (dirty brush),
-  // limited by the free capacity.
-  const free = Math.max(0, preset.capacity - state.load);
+  const tipCap = capacity * TIP_FRACTION;
+  const deficit = Math.max(0, tipCap - state.tipMass);
+  const dm = Math.min(state.load, deficit * REFILL_RATE * ds);
+  if (dm > 0) {
+    const m = mix(state.tip, state.tipMass, state.pigment, dm);
+    state.tip = [m[0], m[1], m[2]];
+    state.tipHiding = (state.tipHiding * state.tipMass + state.hiding * dm) / (state.tipMass + dm);
+    state.tipMass += dm;
+    state.load -= dm;
+  }
+  const free = Math.max(0, tipCap * TIP_OVERFILL - state.tipMass);
   const wetHeight = canvas.height * canvas.wet;
   let pickup = preset.pickupRate * f * ds * wetHeight;
   pickup = Math.min(pickup, free, canvas.height * 0.5);
   if (pickup > 0) {
-    const mixed = mix(state.pigment, state.load, canvas.pigment, pickup);
-    state.pigment = [mixed[0], mixed[1], mixed[2]];
-    state.wet = (state.wet * state.load + canvas.wet * pickup) / (state.load + pickup);
-    state.load += pickup;
-  }
-  // Depletion: deposit is proportional to the remaining load, so a brush never
-  // "runs out" abruptly — it thins, skips and finally only scuffs the surface.
-  const deposit = Math.min(state.load, state.load * preset.depositRate * f * ds);
-  state.load -= deposit;
+    const m = mix(state.tip, state.tipMass, canvas.pigment, pickup);
+    state.tip = [m[0], m[1], m[2]];
+    state.wet = (state.wet * state.tipMass + canvas.wet * pickup) / (state.tipMass + pickup);
+    state.tipHiding =
+      (state.tipHiding * state.tipMass + canvas.hiding * pickup) / (state.tipMass + pickup);
+    state.tipMass += pickup;
+  } else pickup = 0;
+  const deposit = Math.min(state.tipMass, state.tipMass * preset.depositRate * f * ds);
+  state.tipMass -= deposit;
   return { deposit, pickup };
+}
+
+export const BRISTLE_STATE_FLOATS = 12;
+
+/* ------------------------------------------------------------------ */
+/* Initial per-bristle paint state                                      */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Per-bristle starting pigment and load. Two pigments on one brush are never
+ * perfectly mixed: each bristle carries its own ratio (seeded jitter), which
+ * is where colour ribbons and streaks in a stroke come from.
+ * Layout: 8 floats per bristle — [r, g, b, load, wet, 0, 0, 0].
+ */
+export function initialBristleState(
+  preset: BrushPreset,
+  size: number,
+  load: BrushLoad,
+  layout: BristleLayout,
+  model: PigmentModel,
+): Float32Array {
+  const capacity = brushCapacity(preset, size);
+  const n = layout.count;
+  const out = new Float32Array(n * BRISTLE_STATE_FLOATS);
+  const prim = pigmentById(load.primary);
+  const sec = load.secondary ? pigmentById(load.secondary) : null;
+  const tipCap = capacity * TIP_FRACTION;
+  for (let i = 0; i < n; i++) {
+    let pig: RGB = prim.reflectance;
+    let hiding = prim.hiding;
+    if (sec) {
+      // Wide, clamped spread: many bristles carry one pigment almost pure, so
+      // the stroke shows ribbons of both colours and greens only where they
+      // meet on the canvas — not a uniform tube mix.
+      const f = Math.min(1, Math.max(0, load.ratio + layout.mixJitter[i]! * 2.6));
+      pig = model.mix(prim.reflectance, (1 - f) * prim.strength, sec.reflectance, f * sec.strength);
+      hiding = prim.hiding * (1 - f) + sec.hiding * f;
+    }
+    const total = load.amount * capacity * (1 + 0.25 * layout.mixJitter[i]!);
+    const tipMass = Math.min(total, tipCap * 0.9);
+    const o = i * BRISTLE_STATE_FLOATS;
+    out[o] = pig[0];
+    out[o + 1] = pig[1];
+    out[o + 2] = pig[2];
+    out[o + 3] = total - tipMass;
+    out[o + 4] = load.wetness;
+    out[o + 5] = tipMass;
+    out[o + 6] = hiding;
+    out[o + 8] = pig[0];
+    out[o + 9] = pig[1];
+    out[o + 10] = pig[2];
+    out[o + 11] = hiding;
+  }
+  return out;
 }

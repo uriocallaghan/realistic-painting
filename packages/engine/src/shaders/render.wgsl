@@ -128,7 +128,7 @@ fn fs_main(in: VSOut) -> @location(0) vec4f {
   }
 
   // --- Physically based studio shading ---
-  let linen = vec3f(0.80, 0.74, 0.63) * (0.80 + 0.20 * sub.b) * (0.9 + 0.1 * sub.r);
+  let linen = vec3f(0.76, 0.70, 0.59) * (0.80 + 0.20 * sub.b) * (0.9 + 0.1 * sub.r);
   let albedo = mix(linen, paint.rgb, cov);
   let roughPaint = mix(clamp(phys.z, 0.03, 1.0), 0.07, wet);
   let rough = mix(0.85, roughPaint, cov);
@@ -148,7 +148,7 @@ fn fs_main(in: VSOut) -> @location(0) vec4f {
   let spec1 = ggx_spec(n, l1, v, max(rough, 0.25), f0) * i1 * 0.5;
 
   // Soft overhead ambient, occluded by the relief.
-  let ambient = albedo * 0.30 * ao * (0.65 + 0.35 * n.z);
+  let ambient = albedo * 0.33 * ao * (0.65 + 0.35 * n.z);
 
   var color = ambient + diff0 + spec0 + diff1 + spec1;
   color = color * U.colors.w;

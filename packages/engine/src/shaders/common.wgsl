@@ -11,20 +11,21 @@ struct FrameUniforms {
   params1: vec4f,
   // kCov (µm), grooveCap (µm), displaceGain, mixGain
   params2: vec4f,
-  // wetTau (s), leveling, substrateReliefUm, substrateAbsorbGain
+  // wetTau (s), leveling, substrateReliefUm, scatterLenUm (optical thickness unit)
   params3: vec4f,
 };
 
 const PI: f32 = 3.14159265358979;
 const TAU: f32 = 6.28318530717959;
 
-// Contact kernel of one bristle tip, t = d²/r². Integral over the disc = π r² / 3.
+// Contact kernel of one bristle tip, t = d²/r². A soft top-hat: the paint
+// body bridges between hairs, so neighbouring tips must overlap into a
+// continuous film. Integral over the disc = π r² / 2.
 fn splat_kernel(t: f32) -> f32 {
-  let a = 1.0 - t;
-  return a * a;
+  return 1.0 - t * t;
 }
 fn splat_norm(r: f32) -> f32 {
-  return 1.0471975512 * r * r;
+  return 1.5707963268 * r * r;
 }
 // Zero-integral groove kernel: the bristle pushes paint from the centre to the rim.
 fn groove_kernel(t: f32) -> f32 {

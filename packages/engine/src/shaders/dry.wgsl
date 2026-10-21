@@ -1,6 +1,7 @@
 // #include "common.wgsl"
 // Pass 5 — drying. Wetness decays with a time constant that grows with film
 // thickness; viscosity rises and the surface roughens towards the dry film.
+// phys.w (film hiding power) is carried through unchanged.
 // Runs over large regions every few hundred milliseconds of document time.
 
 @group(0) @binding(0) var<uniform> U: FrameUniforms;
@@ -22,5 +23,5 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
   let wet = phys.x * exp(-dt / max(tau, 1.0));
   let dried = phys.x - wet;
   let rough = mix(phys.z, 0.45, clamp(dried * 2.0, 0.0, 1.0));
-  textureStore(physW, p, vec4f(wet, mix(0.92, 0.28, wet), rough, phys.w + dt));
+  textureStore(physW, p, vec4f(wet, mix(0.92, 0.28, wet), rough, phys.w));
 }

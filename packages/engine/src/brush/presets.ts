@@ -31,11 +31,11 @@ export interface BrushPreset {
   tipRadiusGain: number;
   /** Maximum penetration of the ferrule towards the canvas, fraction of size. */
   penetration: number;
-  /** Paint mass per bristle at full load (µm·px²). */
+  /** Paint mass per bristle at full load, per px of brush size (µm·px² / px). A loaded 5 mm hog brush carries ~25 µL. */
   capacity: number;
-  /** Fraction of load deposited per px of travel at unit force. */
+  /** Fraction of the TIP film deposited per px of travel at unit force. */
   depositRate: number;
-  /** Mass picked up from wet paint per px at unit force (µm·px² per µm of wet height). */
+  /** Mass picked up into the tip from wet paint per px at unit force (µm·px² per µm of wet height). */
   pickupRate: number;
   /** Depth of the groove each bristle carves into wet paint (fraction of local height). */
   groove: number;
@@ -52,22 +52,27 @@ export const HOG_FLAT: BrushPreset = {
   bristleCount: 144,
   aspect: 0.22,
   lengthFactor: 1.6,
-  lengthJitter: 0.08,
+  // ±3 % length variation: under firm pressure nearly every bristle touches,
+  // under a light touch only the longest do (sparse, dry-brush marks).
+  lengthJitter: 0.03,
   // ω ≈ 95 rad/s: a tip settles in ~10 ms and lags a fast stroke by a few px,
   // not by half the brush. Damping just under critical; drag adds while touching.
   stiffness: 9000,
   damping: 150,
   friction: 110,
   splay: 0.22,
-  tipRadius: 0.75,
-  tipRadiusGain: 1.1,
+  tipRadius: 1.0,
+  tipRadiusGain: 1.3,
   penetration: 0.12,
-  capacity: 1500,
-  depositRate: 0.0075,
-  pickupRate: 0.18,
+  capacity: 235,
+  // Rates act on the TIP film (8 % of the capacity), which the reservoir
+  // refills at 15 % of its deficit per px: the tip empties and dirties fast,
+  // the brush as a whole depletes over a few hundred px.
+  depositRate: 0.1,
+  pickupRate: 0.25,
   // Per-splat groove depth (fraction of the local film); ~5 overlapping
   // splats per bristle pass carve ≈ 25–35 % of the film in total.
-  groove: 0.07,
+  groove: 0.14,
   sizeRange: [8, 96],
   defaultSize: 28,
 };
@@ -96,8 +101,8 @@ export const PALETTE_KNIFE: BrushPreset = {
   stiffness: 20000,
   lengthJitter: 0,
   splay: 0,
-  capacity: 6000,
-  depositRate: 0.02,
+  capacity: 900,
+  depositRate: 0.15,
   groove: 0.2,
 };
 
@@ -107,8 +112,8 @@ export const DRY_BRUSH: BrushPreset = {
   name: 'Dry Brush',
   status: 'planned',
   bristleCount: 96,
-  capacity: 300,
-  depositRate: 0.012,
+  capacity: 50,
+  depositRate: 0.1,
   pickupRate: 0.05,
   tipRadius: 0.6,
   tipRadiusGain: 0.5,
@@ -121,3 +126,13 @@ export function brushById(id: string): BrushPreset {
   if (!b) throw new Error(`Unknown brush ${id}`);
   return b;
 }
+
+/** Paint mass one bristle holds at full load for a brush of `size` px. */
+export function brushCapacity(preset: BrushPreset, size: number): number {
+  return preset.capacity * size;
+}
+
+/** Two-compartment bristle constants shared by the WGSL and the CPU twin. */
+export const TIP_FRACTION = 0.08;
+export const REFILL_RATE = 0.25;
+export const TIP_OVERFILL = 1.5;

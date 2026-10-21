@@ -19,6 +19,9 @@
 @group(0) @binding(11) var<storage, read> cellCount: array<u32>;
 @group(0) @binding(12) var<storage, read> cellItems: array<u32>;
 
+// Linear reflectance of the primed linen ground (matches render.wgsl).
+const GROUND: vec3f = vec3f(0.76, 0.70, 0.59);
+
 @compute @workgroup_size(8, 8, 1)
 fn main(@builtin(global_invocation_id) gid: vec3u) {
   let lp = vec2i(gid.xy);
@@ -38,6 +41,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
   var phys = textureLoad(physR, lp, 0);
   let sub = textureLoad(substrateTex, p, 0);
   let kCov = U.params2.x;
+  let scatterLen = U.params3.w;
   let grooveCap = U.params2.y;
   let grooveK = U.params1.w;
   let pc = vec2f(p) + 0.5;
@@ -77,15 +81,26 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
       if (mixDepth > 1e-4) {
         pig = pig_mix(paint.rgb, mixDepth, o0.rgb, dep);
       }
+      // Optical layering: the new (stirred) layer of thickness dep+mixDepth
+      // sits over what was there — the ground where the pixel was bare, the
+      // existing paint otherwise. Thin layers are glazes, thick ones hide.
+      // Hiding power of the stirred layer: what the tip carries, blended with
+      // the wet film it stirred into. Opaque pigments hide in a few µm,
+      // glazing pigments stay transparent for tens of µm.
+      let filmHiding = max(phys.w, 0.2);
+      let layerHiding = (o1.z * dep + filmHiding * mixDepth) / max(dep + mixDepth, 1e-4);
+      let backing = mix(GROUND, paint.rgb, paint.a);
+      let layered = pig_layer(backing, pig, (dep + mixDepth) * layerHiding / scatterLen);
       let cov = 1.0 - (1.0 - paint.a) * exp(-dep / kCov);
-      paint = vec4f(pig, cov);
+      paint = vec4f(layered, cov);
       h = hOld + dep;
       var wetNew = (wetOld * hOld + o1.y * dep) / max(h, 1e-4);
       // The gesso drinks medium from the first thin layer.
       if (hOld < 4.0) {
         wetNew = wetNew * (1.0 - sub.g * 0.35);
       }
-      phys = vec4f(wetNew, mix(0.92, 0.28, wetNew), mix(phys.z, 0.4, dep / max(h, 1e-4)), 0.0);
+      let hidingNew = (filmHiding * hOld + o1.z * dep) / max(h, 1e-4);
+      phys = vec4f(wetNew, mix(0.92, 0.28, wetNew), mix(phys.z, 0.4, dep / max(h, 1e-4)), hidingNew);
     }
 
     // Groove: the tip presses into wet paint and pushes it to the rim.

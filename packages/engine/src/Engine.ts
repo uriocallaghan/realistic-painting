@@ -22,7 +22,12 @@ import { clampRect, expandRect, tilesInRect, unionRect } from './canvas/Rect';
 import { Pipeline, MAX_SUBSTEPS_PER_BATCH } from './stroke/Pipeline';
 import { DEFAULT_SIM_PARAMS, type SimParams } from './stroke/SimParams';
 import { StrokeScheduler } from './stroke/StrokeScheduler';
-import { BrushSimulator, SPLAT_FLOATS, type Substep } from './brush/BristleModel';
+import {
+  BrushSimulator,
+  SPLAT_FLOATS,
+  initialBristleState,
+  type Substep,
+} from './brush/BristleModel';
 import { brushById, type BrushPreset } from './brush/presets';
 import {
   pigmentModels,
@@ -30,7 +35,6 @@ import {
   type PigmentModel,
   type RGB,
 } from './pigment/PigmentModel';
-import { pigmentById } from './pigment/palette';
 import { Renderer, type ViewMode, type ViewTransform } from './render/Renderer';
 import { TileHistory } from './doc/TileHistory';
 import { StorageFullError, type Persistence, type TilePlanes } from './doc/Persistence';
@@ -439,7 +443,7 @@ export class Engine {
     this.sim = new BrushSimulator(preset, size, seed);
     this.sim.begin(first.x, first.y, first.azimuth);
     this.activePreset = preset;
-    this.pipeline.beginStroke(preset, this.bristleState(preset, start.load));
+    this.pipeline.beginStroke(preset, size, this.bristleState(preset, size, start.load));
     this.scheduler.reset();
     this.scheduler.push([first]);
     this.history.beginStroke();
@@ -456,33 +460,8 @@ export class Engine {
     };
   }
 
-  /** Per-bristle starting pigment and load: two pigments on one brush are never perfectly mixed. */
-  private bristleState(preset: BrushPreset, load: BrushLoad): Float32Array {
-    const n = preset.bristleCount;
-    const out = new Float32Array(n * 8);
-    const model = this.pigment;
-    const prim = pigmentById(load.primary);
-    const sec = load.secondary ? pigmentById(load.secondary) : null;
-    const jitter = this.sim!.layout.mixJitter;
-    for (let i = 0; i < n; i++) {
-      let pig: RGB = prim.reflectance;
-      if (sec) {
-        const f = Math.min(1, Math.max(0, load.ratio + jitter[i]! * 0.7));
-        pig = model.mix(
-          prim.reflectance,
-          (1 - f) * prim.strength,
-          sec.reflectance,
-          f * sec.strength,
-        );
-      }
-      const mass = load.amount * preset.capacity * (1 + 0.25 * jitter[i]!);
-      out[i * 8] = pig[0];
-      out[i * 8 + 1] = pig[1];
-      out[i * 8 + 2] = pig[2];
-      out[i * 8 + 3] = mass;
-      out[i * 8 + 4] = load.wetness;
-    }
-    return out;
+  private bristleState(preset: BrushPreset, size: number, load: BrushLoad): Float32Array {
+    return initialBristleState(preset, size, load, this.sim!.layout, this.pigment);
   }
 
   private get pigment(): PigmentModel {
@@ -797,6 +776,7 @@ export class Engine {
     wet: number;
     viscosity: number;
     roughness: number;
+    hiding: number;
     coverage: number;
     rgb: RGB;
   } | null> {
@@ -834,6 +814,7 @@ export class Engine {
       wet: f16(q16[0]!),
       viscosity: f16(q16[1]!),
       roughness: f16(q16[2]!),
+      hiding: f16(q16[3]!),
     };
   }
 

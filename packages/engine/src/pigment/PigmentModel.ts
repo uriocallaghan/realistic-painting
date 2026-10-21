@@ -20,6 +20,8 @@ export interface PigmentModel {
   readonly label: string;
   /** Mass-weighted mix of two paints. */
   mix(a: RGB, wa: number, b: RGB, wb: number): RGB;
+  /** Reflectance of a layer of `pig` with optical thickness `t` (thickness / scattering length) over backing `rb`. */
+  layer(rb: RGB, pig: RGB, t: number): RGB;
   /** WGSL source defining `fn pig_mix(a: vec3f, wa: f32, b: vec3f, wb: f32) -> vec3f`. */
   readonly wgsl: string;
   /** Honest notes about what this model gets wrong. */
@@ -67,6 +69,20 @@ export const kmLite: PigmentModel = {
     }
     return out;
   },
+  layer(rb, pig, t) {
+    const out: [number, number, number] = [0, 0, 0];
+    const x0 = Math.max(t, 1e-4);
+    for (let i = 0; i < 3; i++) {
+      const q = ksFromReflectance(pig[i]!);
+      const a = 1 + q;
+      const b = Math.sqrt(Math.max(a * a - 1, 1e-6));
+      const x = Math.min(20, Math.max(1e-4, b * x0));
+      const bc = b / Math.tanh(x);
+      const r = (1 - rb[i]! * (a - bc)) / (a - rb[i]! + bc);
+      out[i] = clampR(r);
+    }
+    return out;
+  },
   wgsl: kmLiteWgsl,
   limitations: [
     'Three RGB bands instead of a reflectance spectrum.',
@@ -84,6 +100,14 @@ export const rgbLite: PigmentModel = {
     if (total <= 0) return a;
     const fb = wb / total;
     return [a[0] + (b[0] - a[0]) * fb, a[1] + (b[1] - a[1]) * fb, a[2] + (b[2] - a[2]) * fb];
+  },
+  layer(rb, pig, t) {
+    const k = 1 - Math.exp(-t);
+    return [
+      rb[0] + (pig[0] - rb[0]) * k,
+      rb[1] + (pig[1] - rb[1]) * k,
+      rb[2] + (pig[2] - rb[2]) * k,
+    ];
   },
   wgsl: rgbLiteWgsl,
   limitations: ['Additive averaging: yellow + blue gives grey, not green. Not physical.'],

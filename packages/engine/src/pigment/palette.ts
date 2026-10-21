@@ -18,6 +18,8 @@ export interface Pigment {
   strength: number;
   /** Typical gloss of the dry film: roughness 0 (glossy) .. 1 (matte). */
   dryRoughness: number;
+  /** Hiding power relative to the model's unit scattering: 2.6 titanium white … 0.35 alizarin (a glazing pigment). */
+  hiding: number;
 }
 
 const srgbToLinear = (c: number) => (c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4));
@@ -38,6 +40,7 @@ export const PALETTE: readonly Pigment[] = [
     reflectance: hex('#f4f1ea'),
     strength: 1.4,
     dryRoughness: 0.35,
+    hiding: 2.6,
   },
   {
     id: 'cadmium-yellow',
@@ -46,6 +49,7 @@ export const PALETTE: readonly Pigment[] = [
     reflectance: hex('#f2c419'),
     strength: 1.1,
     dryRoughness: 0.4,
+    hiding: 1.6,
   },
   {
     id: 'yellow-ochre',
@@ -54,6 +58,7 @@ export const PALETTE: readonly Pigment[] = [
     reflectance: hex('#c9962a'),
     strength: 0.8,
     dryRoughness: 0.55,
+    hiding: 1.4,
   },
   {
     id: 'cadmium-red',
@@ -62,6 +67,7 @@ export const PALETTE: readonly Pigment[] = [
     reflectance: hex('#c8281e'),
     strength: 1.2,
     dryRoughness: 0.4,
+    hiding: 1.7,
   },
   {
     id: 'alizarin-crimson',
@@ -70,6 +76,7 @@ export const PALETTE: readonly Pigment[] = [
     reflectance: hex('#7a1328'),
     strength: 1.6,
     dryRoughness: 0.25,
+    hiding: 0.35,
   },
   {
     id: 'ultramarine-blue',
@@ -78,6 +85,7 @@ export const PALETTE: readonly Pigment[] = [
     reflectance: hex('#1f2f8a'),
     strength: 1.0,
     dryRoughness: 0.5,
+    hiding: 0.7,
   },
   {
     id: 'phthalo-blue',
@@ -86,6 +94,7 @@ export const PALETTE: readonly Pigment[] = [
     reflectance: hex('#0b2a5a'),
     strength: 2.0,
     dryRoughness: 0.3,
+    hiding: 0.6,
   },
   {
     id: 'viridian',
@@ -94,6 +103,7 @@ export const PALETTE: readonly Pigment[] = [
     reflectance: hex('#176b4f'),
     strength: 0.9,
     dryRoughness: 0.3,
+    hiding: 0.5,
   },
   {
     id: 'burnt-sienna',
@@ -102,6 +112,7 @@ export const PALETTE: readonly Pigment[] = [
     reflectance: hex('#8a4522'),
     strength: 0.9,
     dryRoughness: 0.5,
+    hiding: 0.9,
   },
   {
     id: 'burnt-umber',
@@ -110,6 +121,7 @@ export const PALETTE: readonly Pigment[] = [
     reflectance: hex('#4a3221'),
     strength: 1.0,
     dryRoughness: 0.55,
+    hiding: 1.1,
   },
   {
     id: 'ivory-black',
@@ -118,6 +130,7 @@ export const PALETTE: readonly Pigment[] = [
     reflectance: hex('#17161a'),
     strength: 1.5,
     dryRoughness: 0.45,
+    hiding: 1.6,
   },
 ];
 

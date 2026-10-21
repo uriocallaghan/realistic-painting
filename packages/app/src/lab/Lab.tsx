@@ -236,6 +236,15 @@ export function Lab(p: {
         fmt={(v) => v.toFixed(0)}
       />
       <Row
+        label="Scatter len µm"
+        value={params.scatterLen}
+        min={4}
+        max={80}
+        step={1}
+        onChange={(v) => setParams({ scatterLen: v })}
+        fmt={(v) => v.toFixed(0)}
+      />
+      <Row
         label="Groove cap µm"
         value={params.grooveCap}
         min={0}

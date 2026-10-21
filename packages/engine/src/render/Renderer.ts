@@ -163,12 +163,12 @@ export class Renderer {
     f.set([o.width, o.height, 1 / o.width, 1 / o.height], 12);
     f.set([this.canvas.width, this.canvas.height, this.canvas.spec.pxPitchUm, o.view.scale], 16);
     const l0 = Renderer.lightDirection(o.light, o.view.rotation);
-    f.set([l0[0], l0[1], l0[2], o.light.intensity * 2.2], 20);
+    f.set([l0[0], l0[1], l0[2], o.light.intensity * 1.7], 20);
     const fill = Renderer.lightDirection(
       { azimuth: o.light.azimuth + Math.PI * 0.85, elevation: Math.PI * 0.4, intensity: 1 },
       o.view.rotation,
     );
-    f.set([fill[0], fill[1], fill[2], o.light.intensity * 0.55], 24);
+    f.set([fill[0], fill[1], fill[2], o.light.intensity * 0.5], 24);
     this.u32.set([VIEW_MODE_INDEX[o.mode], 0, 0, 0], 28);
     f.set([o.background[0], o.background[1], o.background[2], o.exposure], 32);
     this.backend.writeBuffer(this.uniform, 0, new Uint8Array(this.data));

@@ -1,7 +1,9 @@
 /** Tunable simulation constants. Exposed to the Paint Lab; defaults are the shipped behaviour. */
 export interface SimParams {
-  /** µm of deposited film at which coverage reaches 63 %. */
+  /** µm of film at which the bare canvas is 63 % covered (spatial coverage, not opacity). */
   kCov: number;
+  /** Scattering length of the paint, µm: a layer this thick hides ~63 % of what is under it. */
+  scatterLen: number;
   /** Maximum groove depth a bristle can carve, µm. */
   grooveCap: number;
   /** Multiplier on wet-paint displacement. */
@@ -21,10 +23,11 @@ export interface SimParams {
 }
 
 export const DEFAULT_SIM_PARAMS: SimParams = {
-  kCov: 18,
-  grooveCap: 60,
+  kCov: 4,
+  scatterLen: 18,
+  grooveCap: 120,
   displaceGain: 0.8,
-  mixGain: 0.35,
+  mixGain: 0.15,
   wetTau: 150,
   leveling: 0.12,
   spacing: 0.75,

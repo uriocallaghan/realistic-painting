@@ -66,3 +66,28 @@ describe('km-lite pigment mixing', () => {
     expect(composeShader('render')).toContain('fs_main');
   });
 });
+
+describe('km-lite thickness-dependent layering (glazing)', () => {
+  const white = pigmentById('titanium-white').reflectance;
+  const alizarin = pigmentById('alizarin-crimson').reflectance;
+  it('a thin layer shows the backing, a thick one the masstone', () => {
+    const thin = kmLite.layer(white, alizarin, 0.05);
+    const thick = kmLite.layer(white, alizarin, 10);
+    expect(lum(thin)).toBeGreaterThan(lum(alizarin) * 3);
+    for (let i = 0; i < 3; i++) expect(thick[i]).toBeCloseTo(alizarin[i]!, 2);
+  });
+  it('a glaze is more saturated than a linear blend of the same opacity', () => {
+    const km = kmLite.layer(white, alizarin, 0.6);
+    const lin = rgbLite.layer(white, alizarin, 0.6);
+    const sat = (c: readonly number[]) => (Math.max(...c) - Math.min(...c)) / Math.max(...c);
+    expect(sat(km)).toBeGreaterThan(sat(lin));
+  });
+  it('is monotonic in thickness', () => {
+    let prev = lum(white);
+    for (const t of [0.01, 0.1, 0.3, 1, 3, 10]) {
+      const l = lum(kmLite.layer(white, alizarin, t));
+      expect(l).toBeLessThanOrEqual(prev + 1e-9);
+      prev = l;
+    }
+  });
+});

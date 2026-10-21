@@ -20,7 +20,7 @@ import type { CanvasState } from '../canvas/CanvasState';
 import { SUBSTRATE_PRESETS } from '../canvas/CanvasState';
 import type { Rect } from '../canvas/Rect';
 import { clampRect, expandRect } from '../canvas/Rect';
-import type { BrushPreset } from '../brush/presets';
+import { brushCapacity, type BrushPreset } from '../brush/presets';
 import { SPLAT_FLOATS } from '../brush/BristleModel';
 import type { SimParams } from './SimParams';
 
@@ -96,6 +96,7 @@ export class Pipeline {
   private boundGeneration = -1;
 
   private brush: BrushPreset | null = null;
+  private brushSize = 0;
   private dryClock = 0;
   /** Document time (s) until which some paint may still be wet; drying is skipped after it. */
   private wetUntil = 0;
@@ -134,7 +135,7 @@ export class Pipeline {
     });
     this.bstate = b.createBuffer({
       label: 'bristle-state',
-      size: MAX_BRISTLES * 32,
+      size: MAX_BRISTLES * 48,
       usage: { storage: true, copyDst: true },
     });
     this.sout = b.createBuffer({
@@ -365,7 +366,7 @@ export class Pipeline {
       0,
       brush?.depositRate ?? 0,
       brush?.pickupRate ?? 0,
-      brush?.capacity ?? 0,
+      brush ? brushCapacity(brush, this.brushSize) : 0,
       brush?.groove ?? 0,
       p.kCov,
       p.grooveCap,
@@ -374,7 +375,7 @@ export class Pipeline {
       p.wetTau,
       p.leveling,
       preset.reliefUm,
-      1,
+      p.scatterLen,
     ]);
     this.backend.writeBuffer(this.uniform, 0, new Uint8Array(this.uniformData));
   }
@@ -428,8 +429,9 @@ export class Pipeline {
   }
 
   /** Upload the per-bristle pigment/load state at the start of a stroke. */
-  beginStroke(brush: BrushPreset, bristleState: Float32Array): void {
+  beginStroke(brush: BrushPreset, size: number, bristleState: Float32Array): void {
     this.brush = brush;
+    this.brushSize = size;
     this.backend.writeBuffer(this.bstate, 0, bristleState);
   }
 

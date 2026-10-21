@@ -14,7 +14,15 @@ export {
   reflectanceFromKs,
 } from './pigment/PigmentModel';
 export type { PigmentModel, RGB } from './pigment/PigmentModel';
-export { BRUSHES, HOG_FLAT, FILBERT, PALETTE_KNIFE, DRY_BRUSH, brushById } from './brush/presets';
+export {
+  BRUSHES,
+  HOG_FLAT,
+  FILBERT,
+  PALETTE_KNIFE,
+  DRY_BRUSH,
+  brushById,
+  brushCapacity,
+} from './brush/presets';
 export type { BrushPreset } from './brush/presets';
 export { BrushSimulator, makeLayout, stepLoad, SPLAT_FLOATS } from './brush/BristleModel';
 export type { Substep, BristleLayout, LoadState, CanvasSample } from './brush/BristleModel';

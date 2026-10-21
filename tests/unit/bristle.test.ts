@@ -2,11 +2,13 @@ import { describe, expect, it } from 'vitest';
 import {
   BrushSimulator,
   HOG_FLAT,
+  brushCapacity,
   kmLite,
   makeLayout,
   stepLoad,
   SPLAT_FLOATS,
   StrokeScheduler,
+  type LoadState,
   type Substep,
 } from '@linseed/engine';
 import type { StrokeSample } from '@linseed/schema';
@@ -42,7 +44,7 @@ describe('bristle layout', () => {
     const min = Math.min(...l.u);
     const max = Math.max(...l.u);
     expect(max - min).toBeGreaterThan(30);
-    expect(max - min).toBeLessThanOrEqual(40);
+    expect(max - min).toBeLessThanOrEqual(40 + 4); // stray hairs may stick out a little
   });
 });
 
@@ -102,39 +104,69 @@ describe('brush simulator', () => {
 });
 
 describe('paint transport (CPU twin of bristle_load.wgsl)', () => {
-  const dry = { height: 0, wet: 0, pigment: [0.5, 0.5, 0.5] as [number, number, number] };
-
-  it('depletes: deposit decays and never exceeds the load', () => {
-    const st = {
-      load: HOG_FLAT.capacity,
-      pigment: [0.9, 0.7, 0.1] as [number, number, number],
-      wet: 0.9,
-    };
-    let total = 0;
-    let prev = Infinity;
-    for (let i = 0; i < 600; i++) {
-      const r = stepLoad(st, HOG_FLAT, 1, 0.75, dry, kmLite.mix);
-      expect(r.deposit).toBeLessThanOrEqual(prev + 1e-9);
-      prev = r.deposit;
-      total += r.deposit;
-    }
-    expect(total + st.load).toBeCloseTo(HOG_FLAT.capacity, 6);
-    expect(st.load).toBeLessThan(HOG_FLAT.capacity * 0.1);
+  const CAP = brushCapacity(HOG_FLAT, 28);
+  const dry = {
+    height: 0,
+    wet: 0,
+    pigment: [0.5, 0.5, 0.5] as [number, number, number],
+    hiding: 1,
+  };
+  const fresh = (): LoadState => ({
+    load: CAP * 0.92,
+    pigment: [0.9, 0.7, 0.1],
+    hiding: 1.6,
+    tipMass: CAP * 0.08,
+    tip: [0.9, 0.7, 0.1],
+    tipHiding: 1.6,
+    wet: 0.9,
   });
 
-  it('a dirty brush picks up wet paint and its pigment drifts towards the canvas colour', () => {
-    const st = { load: 200, pigment: [0.9, 0.7, 0.1] as [number, number, number], wet: 0.9 };
-    const wetBlue = { height: 60, wet: 0.9, pigment: [0.1, 0.15, 0.6] as [number, number, number] };
-    const before = st.pigment[2];
-    const r = stepLoad(st, HOG_FLAT, 1, 0.75, wetBlue, kmLite.mix);
-    expect(r.pickup).toBeGreaterThan(0);
-    expect(st.pigment[2]).toBeGreaterThan(before);
+  it('conserves mass and depletes: the reservoir drains, deposit fades, nothing is created', () => {
+    const st = fresh();
+    let total = 0;
+    const early: number[] = [];
+    const late: number[] = [];
+    for (let i = 0; i < 1500; i++) {
+      const r = stepLoad(st, HOG_FLAT, CAP, 1, 0.75, dry, kmLite.mix);
+      total += r.deposit;
+      if (i < 50) early.push(r.deposit);
+      if (i >= 1450) late.push(r.deposit);
+    }
+    expect(total + st.load + st.tipMass).toBeCloseTo(CAP, 4);
+    expect(st.load).toBeLessThan(CAP * 0.02);
+    const mean = (a: number[]) => a.reduce((x, y) => x + y, 0) / a.length;
+    expect(mean(late)).toBeLessThan(mean(early) * 0.1);
+  });
+
+  it('a dirty tip: crossing wet blue turns the tip bluish within a few px, while the reservoir stays clean', () => {
+    const st = fresh();
+    const wetBlue = {
+      height: 60,
+      wet: 0.9,
+      pigment: [0.1, 0.15, 0.6] as [number, number, number],
+      hiding: 0.7,
+    };
+    const yellowness = () => st.tip[0] - st.tip[2];
+    const before = yellowness();
+    let picked = 0;
+    for (let i = 0; i < 40; i++)
+      picked += stepLoad(st, HOG_FLAT, CAP, 1, 0.75, wetBlue, kmLite.mix).pickup;
+    expect(picked).toBeGreaterThan(0);
+    // Subtractive mixing: the yellow tip turns green, so its yellow–blue contrast collapses.
+    expect(yellowness()).toBeLessThan(before * 0.5);
+    expect(st.pigment[2]).toBeCloseTo(0.1, 6);
+    // Back on dry canvas the reservoir refills the tip and it cleans up again.
+    for (let i = 0; i < 400; i++) stepLoad(st, HOG_FLAT, CAP, 1, 0.75, dry, kmLite.mix);
+    expect(yellowness()).toBeGreaterThan(before * 0.8);
   });
 
   it('does nothing without contact', () => {
-    const st = { load: 500, pigment: [0.5, 0.5, 0.5] as [number, number, number], wet: 0.9 };
-    expect(stepLoad(st, HOG_FLAT, 0, 0.75, dry, kmLite.mix)).toEqual({ deposit: 0, pickup: 0 });
-    expect(st.load).toBe(500);
+    const st = fresh();
+    expect(stepLoad(st, HOG_FLAT, CAP, 0, 0.75, dry, kmLite.mix)).toEqual({
+      deposit: 0,
+      pickup: 0,
+    });
+    expect(st.load).toBe(CAP * 0.92);
   });
 });
 

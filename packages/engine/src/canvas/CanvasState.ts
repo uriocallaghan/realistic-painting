@@ -4,7 +4,7 @@
  * State textures (full canvas size):
  *   paint     rgba16float  linear reflectance RGB of the paint film, A = coverage
  *   height    r32float     paint thickness in µm
- *   phys      rgba16float  wetness, viscosity, roughness, age
+ *   phys      rgba16float  wetness, viscosity, roughness, hiding power of the film
  *   substrate rgba8unorm   weave relief, absorbency, fibre noise (static, seeded)
  *   shade     rgba16float  normal.xy, ambient occlusion (derived, dirty-region updates)
  *
