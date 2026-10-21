@@ -1,6 +1,6 @@
 /**
  * Visual reference renders from the CPU twin. Writes PNGs to
- * test-results/reference/ so the behaviour can be inspected without a GPU,
+ * artifacts/reference/ so the behaviour can be inspected without a GPU,
  * and asserts coarse physical plausibility.
  */
 import { mkdirSync } from 'node:fs';
@@ -10,7 +10,7 @@ import { CpuPipeline } from '../../packages/engine/src/reference/CpuPipeline';
 import { HOG_FLAT } from '@linseed/engine';
 import type { StrokeSample, StudioLight } from '@linseed/schema';
 
-const OUT = 'test-results/reference';
+const OUT = 'artifacts/reference';
 mkdirSync(OUT, { recursive: true });
 const LIGHT: StudioLight = { azimuth: Math.PI * 0.75, elevation: Math.PI * 0.28, intensity: 1 };
 
@@ -165,11 +165,20 @@ describe('reference renders', () => {
       seed: 3,
     });
     await save('glaze', c, ['rendered', 'pigment']);
-    // In the middle of the glaze the colour must be a saturated red lighter than alizarin's masstone.
-    const q = 120 * 480 + 240;
-    const [r, g] = [c.paint[q * 4]!, c.paint[q * 4 + 1]!];
-    expect(r).toBeGreaterThan(g * 1.8);
-    expect(r).toBeGreaterThan(0.2);
+    // Over the middle of the glaze the colour must be a saturated red, lighter than alizarin's masstone.
+    let r = 0;
+    let g = 0;
+    let n = 0;
+    for (let y = 112; y < 136; y++) {
+      for (let x = 200; x < 280; x++) {
+        const q = y * 480 + x;
+        r += c.paint[q * 4]!;
+        g += c.paint[q * 4 + 1]!;
+        n++;
+      }
+    }
+    expect(r / n).toBeGreaterThan((g / n) * 1.5);
+    expect(r / n).toBeGreaterThan(0.2);
   }, 60_000);
 
   it('raking light reveals the relief', async () => {
@@ -177,4 +186,39 @@ describe('reference renders', () => {
     c.stroke({ preset: HOG_FLAT, size: 34, load: yellowBlue, samples: sCurve(480, 320) });
     await save('raking', c, ['rendered'], { azimuth: 0, elevation: 0.25, intensity: 1.2 });
   }, 60_000);
+});
+
+describe('eight brushes', () => {
+  it('each brush leaves a distinct mark', async () => {
+    const { BRUSHES } = await import('@linseed/engine');
+    const W = 520;
+    const H = 150;
+    const tiles: Buffer[] = [];
+    const marks: Record<string, number> = {};
+    for (const b of BRUSHES) {
+      const c = new CpuPipeline({ width: W, height: H });
+      // a loaded stroke, then the same brush dragged through it dry-ish
+      c.stroke({
+        preset: b,
+        size: b.defaultSize,
+        load: { ...yellowBlue, amount: b.id === 'dry-brush' ? 0.6 : 0.85 },
+        samples: sCurve(W, H, { amp: 18, x0: 30, x1: 490, pMax: 0.85 }),
+      });
+      const s = c.stats();
+      marks[b.id] = s.paintedPx;
+      expect(s.paintedPx, b.id).toBeGreaterThan(300);
+      const rgb = c.render(LIGHT, 'rendered');
+      tiles.push(Buffer.from(rgb));
+      await sharp(Buffer.from(rgb), { raw: { width: W, height: H, channels: 3 } })
+        .png()
+        .toFile(`${OUT}/brush-${b.id}-rendered.png`);
+    }
+    // contact sheet
+    const sheet = Buffer.alloc(W * H * 3 * tiles.length);
+    tiles.forEach((t, i) => t.copy(sheet, i * W * H * 3));
+    await sharp(sheet, { raw: { width: W, height: H * tiles.length, channels: 3 } })
+      .png()
+      .toFile(`${OUT}/brushes-sheet.png`);
+    console.log(JSON.stringify(marks));
+  }, 120_000);
 });

@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import type { BrushPreset, Engine } from '@linseed/engine';
-import { PALETTE, pigmentHex } from '@linseed/engine';
+import { BRUSHES, PALETTE, pigmentHex } from '@linseed/engine';
+import { BrushGlyph } from './BrushGlyph';
 import type { BrushState } from './Studio';
 import type { InspectorKind } from './Dock';
 import { Icons } from './icons';
@@ -42,6 +43,7 @@ export function Inspector(p: {
   const [role, setRole] = useState<'primary' | 'secondary'>('primary');
   const [, tick] = useState(0);
   const titles: Record<InspectorKind, [string, string]> = {
+    brush: ['Brush', 'Eight tools, one material. Each one touches the paint differently.'],
     size: ['Brush size', 'Width of the ferrule. Pressure fans the bristles wider.'],
     load: ['Paint load', 'How much paint is on the brush and how fresh it is.'],
     pigment: ['Pigments', 'Load one pigment, or two that mix on the canvas, not in the tube.'],
@@ -61,6 +63,39 @@ export function Inspector(p: {
           <Icons.close />
         </button>
       </header>
+      {kind === 'brush' && (
+        <div className="brushes" data-testid="brush-picker">
+          {BRUSHES.map((b, i) => (
+            <button
+              key={b.id}
+              className="brushcard"
+              aria-pressed={brush.brushId === b.id}
+              data-testid={`brush-${b.id}`}
+              onClick={() =>
+                setBrush((cur) => ({
+                  ...cur,
+                  brushId: b.id,
+                  size:
+                    cur.brushId === b.id
+                      ? cur.size
+                      : Math.min(
+                          b.sizeRange[1],
+                          Math.max(b.sizeRange[0], cur.size || b.defaultSize),
+                        ),
+                }))
+              }
+            >
+              <span className="glyph">
+                <BrushGlyph shape={b.shape} size={28} />
+              </span>
+              <span className="name">
+                <span className="num">{i + 1}</span> {b.name}
+              </span>
+              <span className="blurb">{b.blurb}</span>
+            </button>
+          ))}
+        </div>
+      )}
       {kind === 'size' && (
         <Slider
           label="Size"

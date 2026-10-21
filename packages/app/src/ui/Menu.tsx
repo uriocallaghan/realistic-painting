@@ -25,6 +25,9 @@ export function Menu(p: {
   setFingerPaints: (v: boolean) => void;
   lab: boolean;
   toggleLab: () => void;
+  mousePressure: number;
+  setMousePressure: (v: number) => void;
+  onDiagnostics: () => void;
   onNew: (spec: NewPaintingSpec) => void;
   onOpen: (id: string) => void;
   onDelete: (id: string) => Promise<void>;
@@ -163,6 +166,26 @@ export function Menu(p: {
       <button className="menu-item" onClick={p.toggleLab} data-testid="lab-toggle">
         <span>Physical Paint Lab</span>
         <span className="toggle" data-on={p.lab} />
+      </button>
+      {desktop && (
+        <label className="field" style={{ paddingTop: 2 }}>
+          <span>
+            Mouse / trackpad pressure{' '}
+            <span className="sub">{Math.round(p.mousePressure * 100)}%</span>
+          </span>
+          <input
+            type="range"
+            min={0.3}
+            max={1}
+            step={0.05}
+            value={p.mousePressure}
+            onChange={(e) => p.setMousePressure(parseFloat(e.target.value))}
+          />
+        </label>
+      )}
+      <button className="menu-item" onClick={p.onDiagnostics} data-testid="menu-diagnostics">
+        <span>Diagnostics…</span>
+        <span className="sub">copy for bug reports</span>
       </button>
       {docs.length > 0 && (
         <>

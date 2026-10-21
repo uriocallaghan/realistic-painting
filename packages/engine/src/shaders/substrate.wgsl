@@ -29,13 +29,18 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
   let x = fp.x + wob;
   let y = fp.y + wob2;
   // Thread profiles (rounded).
-  let warp = pow(0.5 + 0.5 * sin(x * TAU / per), 0.8);
-  let weft = pow(0.5 + 0.5 * sin(y * TAU / per), 0.8);
+  let xs = x * TAU / per;
+  let ys = y * TAU / per;
+  let warp = pow(0.5 + 0.5 * sin(xs), 0.8);
+  let weft = pow(0.5 + 0.5 * sin(ys), 0.8);
   let cx = i32(floor(x / per));
-  let cy = i32(floor(y / per));
-  let over = f32((cx + cy) & 1);
+  // Which thread crosses over: a checkerboard centred on the thread crests
+  // that changes sign in the troughs, blended smoothly so the over/under
+  // switch never prints a hard edge (dry contact would stamp squares).
+  let chk = cos(xs * 0.5 - PI * 0.25) * cos(ys * 0.5 - PI * 0.25);
+  let over = smoothstep(-0.35, 0.35, chk);
   // The thread on top is higher; the one underneath shows in the gaps.
-  var relief = mix(max(warp * 1.0, weft * 0.55), max(weft * 1.0, warp * 0.55), over);
+  var relief = max(warp * (0.55 + 0.45 * over), weft * (1.0 - 0.45 * over));
   // Thread thickness variation.
   let tv = vnoise(vec2f(f32(cx) * 3.1, y / per) + seed * 3.0) * 0.25;
   relief = relief * (0.85 + tv);

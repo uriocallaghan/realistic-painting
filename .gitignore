@@ -14,3 +14,4 @@ blob-report/
 .env.*
 !.env.example
 bench-results/*.local.json
+artifacts/

@@ -224,3 +224,55 @@ test('GPU and CPU twin agree on the milestone stroke', async ({ page }) => {
   expect(Math.abs(painted - paintedRef) / paintedRef).toBeLessThan(0.25);
   expect(meanDiff).toBeLessThan(0.06);
 });
+
+test('all eight brushes paint on the GPU and look different', async ({ page }) => {
+  await openStudio(page);
+  const ids = await page.evaluate(
+    () =>
+      (window as unknown as { __linseed: { engine: unknown } }).__linseed && [
+        'hog-flat',
+        'hog-bright',
+        'filbert',
+        'round',
+        'fan',
+        'sable-flat',
+        'palette-knife',
+        'dry-brush',
+      ],
+  );
+  const counts: Record<string, number> = {};
+  let prev = await readFrame(page);
+  const W = 2048;
+  for (let i = 0; i < ids.length; i++) {
+    const id = ids[i]!;
+    const y = 200 + i * 220;
+    const samples: StrokeSample[] = [];
+    for (let k = 0; k < 160; k++) {
+      const u = k / 159;
+      samples.push({
+        t: u * 1600,
+        x: W * 0.12 + W * 0.76 * u,
+        y: y + 40 * Math.sin(u * Math.PI * 2),
+        p: 0.25 + 0.6 * Math.sin(Math.min(1, u * 1.25) * Math.PI) ** 0.6,
+        tiltX: 12,
+        tiltY: 6,
+        azimuth: NaN,
+      });
+    }
+    await paint(page, samples, {
+      brushId: id,
+      size: 40,
+      load: { primary: 'cadmium-red', secondary: null, ratio: 0, amount: 0.85, wetness: 0.9 },
+    });
+    const now = await readFrame(page);
+    counts[id] = diffPixels(prev, now);
+    prev = now;
+  }
+  console.log('brush marks (changed px):', JSON.stringify(counts));
+  for (const id of ids) expect(counts[id], id).toBeGreaterThan(300);
+  // The fan and the dry brush are sparse; the knife and the bright are dense.
+  expect(counts['fan']!).toBeLessThan(counts['hog-flat']!);
+  expect(counts['dry-brush']!).toBeLessThan(counts['hog-flat']!);
+  expect(await strokes(page)).toBe(8);
+  expect((await diagnostics(page)).errorCount).toBe(0);
+});

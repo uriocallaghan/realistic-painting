@@ -64,10 +64,6 @@ export const SPLAT_FLOATS = 8;
 export function makeLayout(preset: BrushPreset, size: number, seed: number): BristleLayout {
   const rnd = mulberry32(seed);
   const n = preset.bristleCount;
-  const width = size;
-  const thick = Math.max(1.5, size * preset.aspect);
-  const cols = Math.max(2, Math.round(Math.sqrt(n * (width / thick))));
-  const rows = Math.max(1, Math.ceil(n / cols));
   const u = new Float32Array(n);
   const v = new Float32Array(n);
   const lenDelta = new Float32Array(n);
@@ -75,36 +71,87 @@ export function makeLayout(preset: BrushPreset, size: number, seed: number): Bri
   const mixJitter = new Float32Array(n);
   const radius = new Float32Array(n);
   const len = size * preset.lengthFactor;
-  let i = 0;
-  for (let r = 0; r < rows && i < n; r++) {
-    for (let c = 0; c < cols && i < n; c++) {
-      const cu = ((c + 0.5) / cols - 0.5) * width;
-      const cv = ((r + 0.5) / rows - 0.5) * thick;
-      const cellW = width / cols;
-      const cellH = thick / rows;
-      u[i] = cu + (rnd() - 0.5) * cellW * 0.9;
-      v[i] = cv + (rnd() - 0.5) * cellH * 0.9;
-      // Edge bristles of a worn hog brush are slightly shorter.
-      const edge = Math.abs(cu) / (width * 0.5);
-      lenDelta[i] = (rnd() - 0.5) * 2 * preset.lengthJitter * len - edge * edge * 0.04 * len;
-      stiffness[i] = preset.stiffness * (0.8 + rnd() * 0.4);
-      mixJitter[i] = (rnd() - 0.5) * 0.5;
-      radius[i] = 0.8 + rnd() * 0.4;
-      // Stray hairs: a few bristles stick out sideways and are a little
-      // short, so the stroke edge is ragged instead of ruler-straight.
-      if (rnd() < 0.08) {
-        u[i]! += Math.sign(u[i]!) * (0.6 + rnd() * 1.2);
-        v[i]! += Math.sign(v[i]!) * (0.3 + rnd() * 0.6);
-        lenDelta[i]! -= 0.4 + rnd() * 1.2;
-      }
-      i++;
-    }
+  const jitter = () => (rnd() - 0.5) * 2 * preset.lengthJitter * len;
+  for (let i = 0; i < n; i++) {
+    stiffness[i] = preset.stiffness * (0.8 + rnd() * 0.4);
+    mixJitter[i] = (rnd() - 0.5) * 0.5;
+    radius[i] = 0.8 + rnd() * 0.4;
   }
-  // Shapes: filbert rounds the corners by shortening corner bristles.
-  if (preset.shape === 'filbert') {
-    for (let k = 0; k < n; k++) {
-      const eu = (u[k]! / (width * 0.5)) ** 2;
-      lenDelta[k]! -= eu * eu * 0.25 * len;
+
+  switch (preset.shape) {
+    case 'round': {
+      // Hairs fill a disc and converge to a point: the centre is longest, so a
+      // light touch draws a thin line and pressure opens the brush up.
+      const R = size / 2;
+      for (let i = 0; i < n; i++) {
+        const r = R * Math.sqrt((i + 0.5) / n);
+        const a = i * 2.399963 + rnd() * 0.3; // golden angle: even disc coverage
+        u[i] = Math.cos(a) * r;
+        v[i] = Math.sin(a) * r;
+        lenDelta[i] = -((r / R) * (r / R)) * len * 0.35 + jitter();
+      }
+      break;
+    }
+    case 'fan': {
+      // Few hairs on a wide arc, in small clumps with gaps between them.
+      const clumps = Math.max(4, Math.round(n / 4));
+      for (let i = 0; i < n; i++) {
+        const c = Math.floor((i * clumps) / n);
+        const cu = ((c + 0.5) / clumps - 0.5) * size;
+        u[i] = cu + (rnd() - 0.5) * (size / clumps) * 0.35;
+        v[i] = (rnd() - 0.5) * Math.max(1.5, size * preset.aspect);
+        // The arc: outer hairs are a little shorter.
+        const e = (2 * cu) / size;
+        lenDelta[i] = -e * e * len * 0.06 + jitter();
+      }
+      break;
+    }
+    case 'knife': {
+      // One straight, rigid edge. No jitter: a blade is not a bundle of hairs.
+      for (let i = 0; i < n; i++) {
+        u[i] = ((i + 0.5) / n - 0.5) * size;
+        v[i] = 0;
+        lenDelta[i] = 0;
+        radius[i] = 1;
+        stiffness[i] = preset.stiffness;
+        mixJitter[i] = 0; // a blade carries one uniform gob of paint
+      }
+      break;
+    }
+    default: {
+      // flat, bright, filbert: a jittered grid across width × thickness.
+      const width = size;
+      const thick = Math.max(1.5, size * preset.aspect);
+      const cols = Math.max(2, Math.round(Math.sqrt(n * (width / thick))));
+      const rows = Math.max(1, Math.ceil(n / cols));
+      let i = 0;
+      for (let r = 0; r < rows && i < n; r++) {
+        for (let c = 0; c < cols && i < n; c++) {
+          const cu = ((c + 0.5) / cols - 0.5) * width;
+          const cv = ((r + 0.5) / rows - 0.5) * thick;
+          const cellW = width / cols;
+          const cellH = thick / rows;
+          u[i] = cu + (rnd() - 0.5) * cellW * 0.9;
+          v[i] = cv + (rnd() - 0.5) * cellH * 0.9;
+          // Edge bristles of a worn brush are slightly shorter.
+          const edge = Math.abs(cu) / (width * 0.5);
+          lenDelta[i] = jitter() - edge * edge * 0.04 * len;
+          // Stray hairs: a few bristles stick out sideways and are a little
+          // short, so the stroke edge is ragged instead of ruler-straight.
+          if (preset.shape !== 'bright' && rnd() < 0.08) {
+            u[i]! += Math.sign(u[i]!) * (0.6 + rnd() * 1.2);
+            v[i]! += Math.sign(v[i]!) * (0.3 + rnd() * 0.6);
+            lenDelta[i]! -= 0.4 + rnd() * 1.2;
+          }
+          i++;
+        }
+      }
+      if (preset.shape === 'filbert') {
+        for (let k = 0; k < n; k++) {
+          const eu = (u[k]! / (width * 0.5)) ** 2;
+          lenDelta[k]! -= eu * eu * 0.25 * len;
+        }
+      }
     }
   }
   return { u, v, lenDelta, stiffness, mixJitter, radius, count: n };

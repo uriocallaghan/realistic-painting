@@ -75,7 +75,13 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     let burial = clamp(h / (2.0 * U.params3.z + 1.0), 0.0, 1.0);
     let surfaceTop = sub.r * (1.0 - burial) + 0.5 * burial;
     let thr = 1.1 - 1.3 * fill;
-    let gate = smoothstep(thr - 0.15, thr + 0.15, surfaceTop);
+    // A wide contact (a knife edge) straddles weave tops and valleys, so its
+    // gate is softer than a hair point's. Over a buried, flat film the gate
+    // is a gentle ramp in fill rather than a threshold: a sharp threshold
+    // makes the tip drain, refill and deposit in pulses (visible as regular
+    // bars with rigid, identical hairs).
+    let band = (0.15 + 0.08 * max(r - 1.0, 0.0)) * (1.0 + 2.0 * burial);
+    let gate = smoothstep(thr - band, thr + band, surfaceTop);
     let dep = o0.w * w * gate;
     if (dep > 0.0) {
       let hOld = h;

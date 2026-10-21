@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import type { Engine, Persistence, ViewMode, ViewTransform } from '@linseed/engine';
-import { brushById } from '@linseed/engine';
+import { BRUSHES, brushById } from '@linseed/engine';
 import type { BrushLoad } from '@linseed/schema';
 import { PointerCapture } from '../input/PointerCapture';
 import { TopBar } from './TopBar';
@@ -11,6 +11,7 @@ import { Menu, type NewPaintingSpec } from './Menu';
 import { Lab } from '../lab/Lab';
 import { exportPng } from './exportPng';
 import { BrushCursor } from './BrushCursor';
+import { Diagnostics } from './Diagnostics';
 import { paintStroke, playScene, sceneById } from '../lab/scenes';
 
 export interface BrushState {
@@ -27,7 +28,10 @@ const DPR_CAP = 2;
 function loadBrush(): BrushState {
   try {
     const raw = localStorage.getItem(BRUSH_KEY);
-    if (raw) return JSON.parse(raw) as BrushState;
+    if (raw) {
+      const b = JSON.parse(raw) as BrushState;
+      if (BRUSHES.some((x) => x.id === b.brushId)) return b;
+    }
   } catch {
     /* ignore */
   }
@@ -78,6 +82,22 @@ export function Studio({
   const captureRef = useRef<PointerCapture | null>(null);
   const cursorRef = useRef<HTMLDivElement>(null);
   const [probeAt, setProbeAt] = useState<[number, number] | null>(null);
+  const [diagOpen, setDiagOpen] = useState(false);
+  const [mousePressure, setMousePressureState] = useState(() => {
+    try {
+      return parseFloat(localStorage.getItem('linseed.mousePressure') ?? '0.65') || 0.65;
+    } catch {
+      return 0.65;
+    }
+  });
+  const setMousePressure = useCallback((v: number) => {
+    setMousePressureState(v);
+    try {
+      localStorage.setItem('linseed.mousePressure', String(v));
+    } catch {
+      /* ignore */
+    }
+  }, []);
 
   const setBrush = useCallback((next: BrushState | ((b: BrushState) => BrushState)) => {
     setBrushState((prev) => {
@@ -301,6 +321,9 @@ export function Studio({
   useEffect(() => {
     if (captureRef.current) captureRef.current.fingerPaints = fingerPaints;
   }, [fingerPaints]);
+  useEffect(() => {
+    if (captureRef.current) captureRef.current.mousePressure = mousePressure;
+  }, [mousePressure]);
 
   const setFingerPaints = useCallback((v: boolean) => {
     setFingerPaintsState(v);
@@ -349,6 +372,14 @@ export function Studio({
       else if (e.key === 'Escape') {
         setInspector(null);
         setMenuOpen(false);
+      } else if (/^[1-8]$/.test(e.key) && !meta && !(e.target instanceof HTMLInputElement)) {
+        const b = BRUSHES[parseInt(e.key, 10) - 1];
+        if (b)
+          setBrush((cur) => ({
+            ...cur,
+            brushId: b.id,
+            size: Math.min(b.sizeRange[1], Math.max(b.sizeRange[0], cur.size)),
+          }));
       }
     };
     window.addEventListener('keydown', onKey);
@@ -456,6 +487,12 @@ export function Studio({
           setFingerPaints={setFingerPaints}
           lab={lab}
           toggleLab={toggleLab}
+          mousePressure={mousePressure}
+          setMousePressure={setMousePressure}
+          onDiagnostics={() => {
+            setMenuOpen(false);
+            setDiagOpen(true);
+          }}
           onNew={onNew}
           onOpen={onOpen}
           onDelete={onDelete}
@@ -488,6 +525,11 @@ export function Studio({
       )}
       <LightDial engine={engine} />
       <BrushCursor ref={cursorRef} />
+      {diagOpen && (
+        <div className="sheet diagsheet">
+          <Diagnostics engine={engine} onClose={() => setDiagOpen(false)} />
+        </div>
+      )}
       {lab && (
         <Lab
           engine={engine}

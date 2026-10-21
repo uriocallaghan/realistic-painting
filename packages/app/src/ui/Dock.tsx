@@ -2,8 +2,9 @@ import type { BrushPreset } from '@linseed/engine';
 import { pigmentById, pigmentHex } from '@linseed/engine';
 import type { BrushState } from './Studio';
 import { Icons } from './icons';
+import { BrushGlyph } from './BrushGlyph';
 
-export type InspectorKind = 'size' | 'load' | 'pigment' | 'light';
+export type InspectorKind = 'brush' | 'size' | 'load' | 'pigment' | 'light';
 
 export function Dock(p: {
   brush: BrushState;
@@ -18,6 +19,16 @@ export function Dock(p: {
   const dot = Math.max(6, Math.min(26, brush.size * 0.5));
   return (
     <div className="dock" data-testid="dock">
+      <button
+        className="tool"
+        aria-pressed={p.active === 'brush'}
+        onClick={() => p.onPick('brush')}
+        aria-label="Brush"
+        data-testid="brush-tool"
+      >
+        <BrushGlyph shape={p.preset.shape} />
+        <span className="k">{p.preset.name.replace('Hog Bristle ', '')}</span>
+      </button>
       <button
         className="tool"
         aria-pressed={p.active === 'size'}

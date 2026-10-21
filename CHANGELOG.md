@@ -2,9 +2,29 @@
 
 All notable changes to Linseed are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.4.0] — 2026-10-21
+
+### Added
+
+- **Eight brushes** (Hog Bristle Flat, Hog Bristle Bright, Filbert, Round, Fan, Sable Flat, Palette Knife, Dry Brush) from the same material system, with per-shape hair layouts; brush picker in the dock (cards with glyphs and blurbs), keys 1–8 on desktop.
+- **Headless GPU harness**: `?headless=1` renders offscreen; `window.__linseed` test hooks; Playwright project `gpu-swiftshader` runs the real engine on SwiftShader in CI — boot without shader/validation errors, mouse/touch/pen/gesture input, undo/redo, all eight brushes, and GPU-vs-CPU-twin parity (0.77 % mean difference on the milestone stroke).
+- **Diagnostics**: adapter, features, limits, shader compilation messages, uncaptured errors and device loss collected in the backend; menu → Diagnostics with Copy; shown automatically on the error screen. The compatibility screen explains Safari's WebGPU feature flag.
+- Mouse/trackpad pressure setting (menu, desktop); palm rejection (wide touch contacts ignored, a pencil always wins over a finger stroke).
+
+### Fixed
+
+- `setPointerCapture` failures (synthetic or released pointers) no longer abort a stroke.
+- Reference renders moved to `artifacts/reference/` (Playwright wipes `test-results/`).
+- Substrate weave: the over/under thread switch is blended smoothly across the troughs instead of jumping at cell borders, so dry contact prints thread crests rather than hard-edged squares.
+- Deposit gate: the dry-brush gate band widens with contact radius and with burial, so a wide rigid edge over a flat film no longer drains and refills in lockstep pulses (regular bars on the palette knife).
+
+### Changed
+
+- Pure modules (`PigmentMath`, `render/light`, `stroke/constants`) so the CPU twin loads without shader sources.
+
 ## [0.3.0] — 2026-10-21
 
-Physical realism rounds, evaluated on a new CPU twin of the GPU pipeline (reference renders in `test-results/reference/` from `tests/visual`).
+Physical realism rounds, evaluated on a new CPU twin of the GPU pipeline (reference renders in `artifacts/reference/` from `tests/visual`).
 
 ### Added
 

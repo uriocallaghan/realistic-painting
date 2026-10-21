@@ -20,7 +20,7 @@ Legend: ✅ done · 🟡 partial · ⬜ todo. "Done" means implemented and passi
 - ✅ CPU bristle dynamics (spring–damper, splay, tilt, drag) — deterministic, unit tested
 - ✅ GPU paint transport per bristle: reservoir + tip film, pickup, dirty brush, scraping, depletion, rate-dependent transfer
 - ✅ Deterministic per-pixel deposit with coverage, wet mixing, zero-integral grooves
-- ✅ One brush: Hog Bristle Flat
+- ✅ Eight brushes from one material system (flat, bright, filbert, round, fan, sable, knife, dry)
 - ⬜ Height-aware bristle contact (relief pushes bristles)
 - ✅ Per-pigment hiding power (glazing vs. opaque); ⬜ per-pigment viscosity / body
 
@@ -30,7 +30,7 @@ Legend: ✅ done · 🟡 partial · ⬜ todo. "Done" means implemented and passi
 - ✅ Wet-on-wet diffusion and levelling, gated by wetness
 - ✅ Drying on document time with thickness-dependent τ
 - ✅ Two pigments on one brush, mixed per bristle, not in the tube
-- 🟡 Palette knife behaviour (spread, accumulate, scrape) — preset declared, physics not specialised
+- ✅ Palette knife: rigid edge, high capacity, scrapes wet paint
 - ⬜ Solvent / medium tools (thin, lift)
 
 ## Phase 4 — Photorealistic Renderer
@@ -50,6 +50,7 @@ Legend: ✅ done · 🟡 partial · ⬜ todo. "Done" means implemented and passi
 - ✅ Per-pass GPU timestamps (where `timestamp-query` exists), CPU frame time, memory estimate in the Lab
 - ✅ Scripted test stroke shared by Lab, GPU spec and benchmark
 - ✅ CPU twin of the pipeline with reference renders (`tests/visual`)
+- ✅ Real engine on SwiftShader in CI (`gpu-swiftshader`), GPU↔CPU parity check, diagnostics panel
 - ✅ naga validation + MSL translation of every shader variant in CI
 - ✅ Exact tile-snapshot undo/redo with a memory budget
 - ✅ IndexedDB persistence with deflated tiles
@@ -60,7 +61,6 @@ Legend: ✅ done · 🟡 partial · ⬜ todo. "Done" means implemented and passi
 
 ## Deferred
 
-- Filbert, Palette Knife and Dry Brush presets exist in `brush/presets.ts` but are `planned`: the UI only offers Hog Bristle Flat until the first stroke is right.
 - Two-plane Kubelka–Munk (K and S per pigment) behind the existing `PigmentModel` interface.
 - Adaptive quality strategy.
 - Progressive AO.

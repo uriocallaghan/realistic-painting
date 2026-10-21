@@ -82,3 +82,17 @@ Open an issue (or a journal entry in `docs/RESEARCH-JOURNAL.md`) with that infor
 - If the GPU device is lost (backgrounded for long, memory pressure) a toast asks you to reload; the painting is restored from IndexedDB.
 - `timestamp-query` is likely unavailable on Safari; GPU pass timings then come only from Chrome on a Mac.
 - Performance targets (60 fps interactive, 120 fps on ProMotion) are targets, not results.
+
+## Diagnostics and bug reports
+
+If anything looks wrong, open the menu (⋯) → **Diagnostics…** → **Copy** and paste the text into the report. It contains the browser, WebGPU adapter and limits, every shader compilation message, every validation error and any device loss, plus the document size and frame times. On the error screen the same panel is shown automatically.
+
+Safari before macOS Tahoe / iOS 26 needs the WebGPU feature flag (Develop → Feature Flags on macOS; Settings → Safari → Advanced → Feature Flags on iOS). Chrome 113+ needs nothing.
+
+## The eight brushes
+
+Keys 1–8 on a keyboard, or the first dock button. Try each with the same two pigments: the flat and bright leave ridged loaded strokes, the filbert tapers, the round draws a line that opens under pressure, the fan breaks paint into parallel marks, the sable lays a smooth film, the knife spreads a thick flat slab and scrapes wet paint, the dry brush scumbles over the weave tops.
+
+## Running the real engine without a GPU
+
+`npm run test:e2e` includes the `gpu-swiftshader` project: Chromium renders the engine with SwiftShader into an offscreen texture (`?headless=1`). Timings there are CPU timings, not device performance.

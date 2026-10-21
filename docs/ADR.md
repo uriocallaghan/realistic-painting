@@ -204,3 +204,13 @@ The lamp is fixed to the **studio**, not the canvas: its direction counter-rotat
 
 **Decision.** The renderer marches four 1.5 px steps towards the key light over the height field and attenuates the key light where a ridge rises above the light's elevation (`1 − clamp(2.5·(rise − tan el), 0, 0.85)`). Ambient occlusion stays in the dirty-region shade pass; this term depends on the light direction and so belongs with the view. [ESTABLISHED: horizon-based shadowing]
 **Consequences.** Four unfiltered height reads per fragment; ridges read correctly under raking light.
+
+## ADR-021 — The real engine runs headless in CI (SwiftShader, offscreen frame)
+
+**Context.** Chromium exposes a WebGPU adapter on software (SwiftShader) when launched with `--enable-unsafe-webgpu` on a secure origin, but a canvas swapchain without a compositor loses the device. The build container and GitHub runners have no GPU.
+**Decision.** `?headless=1` puts the engine in offscreen mode: frames are rendered into an `rgba8unorm` texture (`Engine.readFrame()` reads it back) and the swapchain is never configured. `window.__linseed` exposes paint/scene/readFrame/exportPixels/diagnostics hooks. The Playwright project `gpu-swiftshader` runs the real shaders through Tint (the same compiler as Chrome): zero shader/validation errors at boot, mouse/touch/pen/gesture input through synthetic pointer events, undo/redo on read-back frames, all eight brushes, and a GPU-vs-CPU-twin parity check (mean difference < 6 %, measured 0.77 %). [ESTABLISHED: software rasteriser in CI]
+**Consequences.** Every push proves the engine still boots and paints on a real WebGPU implementation. SwiftShader timings are CPU timings: never read them as device performance.
+
+## ADR-022 — Eight brushes from one material system
+
+**Decision.** `presets.ts` declares eight brushes that differ only in geometry (`shape`: flat, bright, filbert, round, fan, knife; counts, lengths, stiffness, splay) and transport constants (capacity, deposit, pickup, groove). `makeLayout` builds the hair layout per shape: a jittered grid (flat/bright/filbert, with filbert corner fall-off), a golden-angle disc converging to a point (round), clumps along an arc (fan) and a single rigid, jitter-free edge (knife). No brush is a stamp or a texture. Each brush has a reference render in `tests/visual` and a GPU test. [APPROXIMATION: the knife is modelled as 96 rigid "hairs" with a 2.5 px blade contact]

@@ -159,12 +159,14 @@ export class CpuPipeline {
         const wob2 = (vnoise(fx / 37 + seed + 17, fy / 37 + seed + 17) - 0.5) * per * 0.6;
         const x = fx + wob;
         const y = fy + wob2;
-        const warp = Math.pow(0.5 + 0.5 * Math.sin((x * TAU) / per), 0.8);
-        const weft = Math.pow(0.5 + 0.5 * Math.sin((y * TAU) / per), 0.8);
+        const xs = (x * TAU) / per;
+        const ys = (y * TAU) / per;
+        const warp = Math.pow(0.5 + 0.5 * Math.sin(xs), 0.8);
+        const weft = Math.pow(0.5 + 0.5 * Math.sin(ys), 0.8);
         const cx = Math.floor(x / per);
-        const cy = Math.floor(y / per);
-        const over = (cx + cy) & 1;
-        let relief = mix(Math.max(warp, weft * 0.55), Math.max(weft, warp * 0.55), over);
+        const chk = Math.cos(xs * 0.5 - Math.PI * 0.25) * Math.cos(ys * 0.5 - Math.PI * 0.25);
+        const over = smoothstep(-0.35, 0.35, chk);
+        let relief = Math.max(warp * (0.55 + 0.45 * over), weft * (1 - 0.45 * over));
         const tv = vnoise(cx * 3.1 + seed * 3, y / per + seed * 3) * 0.25;
         relief *= 0.85 + tv;
         const fiber = hash21(fx + seed, fy + seed);
@@ -325,7 +327,8 @@ export class CpuPipeline {
           const burial = clamp01(h / (2 * this.reliefUm + 1));
           const surfaceTop = this.substrate[q * 4]! * (1 - burial) + 0.5 * burial;
           const thr = 1.1 - 1.3 * fill;
-          const gate = smoothstep(thr - 0.15, thr + 0.15, surfaceTop);
+          const band = (0.15 + 0.08 * Math.max(r - 1, 0)) * (1 + 2 * burial);
+          const gate = smoothstep(thr - band, thr + band, surfaceTop);
           const dep = dep0 * w * gate;
           if (dep > 0) {
             const hOld = h;

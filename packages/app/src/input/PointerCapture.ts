@@ -37,9 +37,14 @@ type PointerEventWithAngles = PointerEvent & { azimuthAngle?: number; altitudeAn
 
 export class PointerCapture {
   fingerPaints = true;
+  /** Pressure assigned to mouse/trackpad strokes (they report none). */
+  mousePressure = 0.65;
+  /** Touch contacts wider than this (CSS px) are palms, not fingers. */
+  palmWidth = 40;
   /** Device pixel ratio applied to the render surface. */
   dpr = 1;
   private painting: number | null = null;
+  private paintingType = '';
   private strokeStart = 0;
   private touches = new Map<number, Touch>();
   private gesture: {
@@ -110,7 +115,7 @@ export class PointerCapture {
     const tx = tiltX * c - tiltY * s;
     const ty = tiltX * s + tiltY * c;
     let p = e.pressure;
-    if (e.pointerType === 'mouse') p = e.buttons ? 0.65 : 0;
+    if (e.pointerType === 'mouse') p = e.buttons ? this.mousePressure : 0;
     else if (e.pointerType === 'touch') p = p > 0 && p !== 0.5 ? p : 0.6;
     return {
       t: e.timeStamp - t0,
@@ -131,9 +136,16 @@ export class PointerCapture {
 
   private onDown = (e: PointerEvent): void => {
     e.preventDefault();
-    if (e.pointerType === 'pen') this.cb.onPenSeen?.();
+    if (e.pointerType === 'pen') {
+      this.cb.onPenSeen?.();
+      // Palm rejection: a pencil always wins over a finger stroke in progress.
+      if (this.painting !== null && this.painting !== e.pointerId && this.paintingType === 'touch')
+        this.finish();
+    }
     const [sx, sy] = this.screen(e);
     if (e.pointerType === 'touch') {
+      // Resting palms are wide; ignore them entirely.
+      if (Math.max(e.width || 0, e.height || 0) > this.palmWidth) return;
       this.touches.set(e.pointerId, { x: sx, y: sy });
       if (this.touches.size === 2) {
         // Second finger: cancel any finger stroke and start a gesture.
@@ -156,7 +168,7 @@ export class PointerCapture {
         return;
       }
     }
-    if (this.painting !== null) return;
+    if (this.painting !== null && this.painting !== e.pointerId) return;
     try {
       this.el.setPointerCapture?.(e.pointerId);
     } catch {
@@ -164,6 +176,7 @@ export class PointerCapture {
     }
     if (this.shouldPaint(e)) {
       this.painting = e.pointerId;
+      this.paintingType = e.pointerType;
       this.strokeStart = e.timeStamp;
       this.cb.onHover?.(sx, sy, e.pointerType !== 'touch');
       this.cb.onStrokeBegin(this.sample(e, this.strokeStart));
