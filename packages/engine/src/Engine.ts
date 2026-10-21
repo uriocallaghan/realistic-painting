@@ -33,7 +33,7 @@ import {
 import { pigmentById } from './pigment/palette';
 import { Renderer, type ViewMode, type ViewTransform } from './render/Renderer';
 import { TileHistory } from './doc/TileHistory';
-import type { Persistence, TilePlanes } from './doc/Persistence';
+import { StorageFullError, type Persistence, type TilePlanes } from './doc/Persistence';
 import { hashString } from './util/random';
 
 export const ENGINE_VERSION = 1;
@@ -181,7 +181,7 @@ export class Engine {
 
   /* ------------------------------------------------------------ events */
 
-  on(event: 'change' | 'lost' | 'recovered' | 'saved', cb: Listener): () => void {
+  on(event: 'change' | 'lost' | 'recovered' | 'saved' | 'storage-full', cb: Listener): () => void {
     let set = this.listeners.get(event);
     if (!set) this.listeners.set(event, (set = new Set()));
     set.add(cb);
@@ -635,6 +635,12 @@ export class Engine {
     for (const t of tiles) {
       const r = this.canvasState.tileRect(t.tile);
       if (r.w !== t.w || r.h !== t.h) continue;
+      if (
+        t.paint.byteLength < 64 * 512 ||
+        t.height.byteLength < 64 * 256 ||
+        t.phys.byteLength < 64 * 512
+      )
+        continue;
       this.backend.writeTexture(
         this.canvasState.paint,
         r.x,
@@ -682,9 +688,14 @@ export class Engine {
       clearTimeout(this.saveTimer);
       this.saveTimer = null;
     }
-    await this.persistence.saveDocument(this.doc);
-    await this.persistence.setMeta('lastDocId', this.doc.id);
-    this.emit('saved');
+    try {
+      await this.persistence.saveDocument(this.doc);
+      await this.persistence.setMeta('lastDocId', this.doc.id);
+      this.emit('saved');
+    } catch (err) {
+      if (err instanceof StorageFullError) this.emit('storage-full');
+      else console.warn('[linseed] document save failed', err);
+    }
   }
 
   /** Read tiles back from the GPU (three planes, raw bytes). */
@@ -757,7 +768,8 @@ export class Engine {
         if (this.destroyed) return;
         await this.persistence!.saveTiles(docId, rev, planes);
       } catch (err) {
-        console.warn('[linseed] tile autosave failed', err);
+        if (err instanceof StorageFullError) this.emit('storage-full');
+        else console.warn('[linseed] tile autosave failed', err);
       }
     });
     return this.persistChain;

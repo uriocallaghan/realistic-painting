@@ -1,6 +1,6 @@
 export { Engine, ENGINE_VERSION } from './Engine';
 export type { EngineOptions, EngineStats, StrokeStart } from './Engine';
-export { Persistence } from './doc/Persistence';
+export { Persistence, StorageFullError } from './doc/Persistence';
 export type { DocumentSummary, TilePlanes } from './doc/Persistence';
 export { WebGpuBackend } from './gpu/webgpu/WebGpuBackend';
 export type { GpuBackend, GpuCapabilities } from './gpu/Backend';

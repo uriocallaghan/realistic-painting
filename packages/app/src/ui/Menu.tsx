@@ -37,12 +37,14 @@ export function Menu(p: {
   const [size, setSize] = useState(p.engine.doc.canvas.width);
   const [substrate, setSubstrate] = useState<SubstrateId>(p.engine.doc.canvas.substratePreset);
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
+  const [storage, setStorage] = useState<{ usage: number; quota: number } | null>(null);
   const desktop =
     typeof matchMedia === 'function' && matchMedia('(hover: hover) and (pointer: fine)').matches;
   const bigCanvas = p.engine.caps.limits.maxTextureDimension2D >= 4096 && desktop;
 
   useEffect(() => {
     void p.engine.listDocuments().then(setDocs);
+    void p.persistence?.estimate().then(setStorage);
   }, [p.engine, p.persistence, view]);
 
   const a = p.engine.caps.adapter;
@@ -243,6 +245,12 @@ export function Menu(p: {
           {a.vendor || 'gpu'} {a.architecture} · {p.engine.pigmentModel.label}
         </span>
         <span className="sub">Physical oil paint simulation · WebGPU</span>
+        {storage && storage.quota > 0 && (
+          <span className="sub">
+            Local storage {(storage.usage / 1048576).toFixed(0)} MB of{' '}
+            {(storage.quota / 1048576).toFixed(0)} MB
+          </span>
+        )}
       </div>
     </div>
   );

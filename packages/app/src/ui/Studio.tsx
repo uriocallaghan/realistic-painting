@@ -110,6 +110,14 @@ export function Studio({
     [engine, showToast],
   );
 
+  useEffect(
+    () =>
+      engine.on('storage-full', () =>
+        showToast('Local storage is full — the painting may not be saved. Delete old paintings.'),
+      ),
+    [engine, showToast],
+  );
+
   // Keep the screen awake while painting (iOS 16.4+, Chrome).
   useEffect(() => {
     let lock: { release(): Promise<void> } | null = null;

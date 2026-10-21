@@ -1,12 +1,17 @@
 /**
- * Local persistence in IndexedDB: the document (input history + metadata) and
- * the latest snapshot of every painted tile, deflated. Enough to recover a
- * painting after the tab is killed, without replaying strokes.
- * (OPFS for tile blobs is on the roadmap; IndexedDB keeps v1 simple and works
- * everywhere WebGPU does.)
+ * Local persistence in IndexedDB.
+ *
+ *   docs    — document metadata (strokes stripped), keyed by id
+ *   strokes — one row per stroke, keyed `${docId}:${index}`, so saving a
+ *             painting with thousands of strokes costs one small write
+ *   tiles   — the latest snapshot of every painted 64×64 tile, deflated
+ *   meta    — small key/values (last opened document)
+ *
+ * This is enough to recover a painting after the tab is killed without
+ * replaying strokes. OPFS for tile blobs is on the roadmap.
  */
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
-import type { PaintingDocument } from '@linseed/schema';
+import type { PaintingDocument, Stroke } from '@linseed/schema';
 import { migrateDocument } from '@linseed/schema';
 
 export interface TilePlanes {
@@ -30,8 +35,18 @@ interface TileRow {
   blob: ArrayBuffer;
 }
 
+interface StrokeRow {
+  key: string;
+  docId: string;
+  index: number;
+  stroke: Stroke;
+}
+
+type DocRow = PaintingDocument & { strokeCount: number };
+
 interface LinseedDB extends DBSchema {
-  docs: { key: string; value: PaintingDocument; indexes: { modifiedAt: number } };
+  docs: { key: string; value: DocRow; indexes: { modifiedAt: number } };
+  strokes: { key: string; value: StrokeRow; indexes: { docId: string } };
   tiles: { key: string; value: TileRow; indexes: { docId: string } };
   meta: { key: string; value: { key: string; value: unknown } };
 }
@@ -42,6 +57,17 @@ export interface DocumentSummary {
   modifiedAt: number;
   strokes: number;
 }
+
+export class StorageFullError extends Error {
+  constructor(cause: unknown) {
+    super('Local storage is full');
+    this.name = 'StorageFullError';
+    this.cause = cause;
+  }
+}
+
+const isQuotaError = (err: unknown) =>
+  err instanceof DOMException && (err.name === 'QuotaExceededError' || err.code === 22);
 
 async function deflate(buf: ArrayBuffer): Promise<{ data: ArrayBuffer; compressed: boolean }> {
   if (typeof CompressionStream === 'undefined') return { data: buf, compressed: false };
@@ -55,7 +81,12 @@ async function inflate(buf: ArrayBuffer, compressed: boolean): Promise<ArrayBuff
   return new Response(stream).arrayBuffer();
 }
 
+const strokeKey = (docId: string, index: number) => `${docId}:${String(index).padStart(7, '0')}`;
+
 export class Persistence {
+  /** Number of strokes per document known to match what is stored. */
+  private readonly synced = new Map<string, number>();
+
   private constructor(private readonly db: IDBPDatabase<LinseedDB>) {}
 
   static isSupported(): boolean {
@@ -63,25 +94,68 @@ export class Persistence {
   }
 
   static async open(name = 'linseed'): Promise<Persistence> {
-    const db = await openDB<LinseedDB>(name, 1, {
-      upgrade(db) {
-        const docs = db.createObjectStore('docs', { keyPath: 'id' });
-        docs.createIndex('modifiedAt', 'modifiedAt');
-        const tiles = db.createObjectStore('tiles', { keyPath: 'key' });
-        tiles.createIndex('docId', 'docId');
-        db.createObjectStore('meta', { keyPath: 'key' });
+    const db = await openDB<LinseedDB>(name, 2, {
+      upgrade(db, oldVersion) {
+        if (oldVersion < 1) {
+          const docs = db.createObjectStore('docs', { keyPath: 'id' });
+          docs.createIndex('modifiedAt', 'modifiedAt');
+          const tiles = db.createObjectStore('tiles', { keyPath: 'key' });
+          tiles.createIndex('docId', 'docId');
+          db.createObjectStore('meta', { keyPath: 'key' });
+        }
+        if (oldVersion < 2) {
+          const strokes = db.createObjectStore('strokes', { keyPath: 'key' });
+          strokes.createIndex('docId', 'docId');
+        }
       },
     });
+    // Ask the browser not to evict our data under storage pressure (best effort).
+    if (typeof navigator !== 'undefined' && navigator.storage?.persist) {
+      navigator.storage.persist().catch(() => undefined);
+    }
     return new Persistence(db);
   }
 
+  /** Save metadata and only the strokes that changed since the last save. */
   async saveDocument(doc: PaintingDocument): Promise<void> {
-    await this.db.put('docs', doc);
+    try {
+      const row: DocRow = { ...doc, strokes: [], strokeCount: doc.strokes.length };
+      await this.db.put('docs', row);
+      const have = this.synced.get(doc.id) ?? (await this.countStrokes(doc.id));
+      const tx = this.db.transaction('strokes', 'readwrite');
+      if (doc.strokes.length < have) {
+        for (let i = doc.strokes.length; i < have; i++) void tx.store.delete(strokeKey(doc.id, i));
+      }
+      const from = Math.min(have, doc.strokes.length);
+      for (let i = from; i < doc.strokes.length; i++) {
+        void tx.store.put({
+          key: strokeKey(doc.id, i),
+          docId: doc.id,
+          index: i,
+          stroke: doc.strokes[i]!,
+        });
+      }
+      await tx.done;
+      this.synced.set(doc.id, doc.strokes.length);
+    } catch (err) {
+      if (isQuotaError(err)) throw new StorageFullError(err);
+      throw err;
+    }
+  }
+
+  private async countStrokes(docId: string): Promise<number> {
+    return this.db.countFromIndex('strokes', 'docId', docId);
   }
 
   async loadDocument(id: string): Promise<PaintingDocument | null> {
     const raw = await this.db.get('docs', id);
-    return raw ? migrateDocument(raw) : null;
+    if (!raw) return null;
+    const rows = await this.db.getAllFromIndex('strokes', 'docId', id);
+    rows.sort((a, b) => a.index - b.index);
+    const { strokeCount: _count, ...rest } = raw;
+    const doc = migrateDocument({ ...rest, strokes: rows.map((r) => r.stroke) });
+    this.synced.set(id, doc.strokes.length);
+    return doc;
   }
 
   async listDocuments(): Promise<DocumentSummary[]> {
@@ -90,16 +164,20 @@ export class Persistence {
       id: d.id,
       title: d.title,
       modifiedAt: d.modifiedAt,
-      strokes: d.strokes.length,
+      strokes: d.strokeCount ?? d.strokes.length,
     }));
   }
 
   async deleteDocument(id: string): Promise<void> {
-    const tx = this.db.transaction(['docs', 'tiles'], 'readwrite');
-    await tx.objectStore('docs').delete(id);
-    const keys = await tx.objectStore('tiles').index('docId').getAllKeys(id);
-    for (const k of keys) await tx.objectStore('tiles').delete(k);
+    const tx = this.db.transaction(['docs', 'tiles', 'strokes'], 'readwrite');
+    void tx.objectStore('docs').delete(id);
+    for (const k of await tx.objectStore('tiles').index('docId').getAllKeys(id))
+      void tx.objectStore('tiles').delete(k);
+    for (const k of await tx.objectStore('strokes').index('docId').getAllKeys(id))
+      void tx.objectStore('strokes').delete(k);
     await tx.done;
+    this.synced.delete(id);
+    if ((await this.getMeta<string>('lastDocId')) === id) await this.db.delete('meta', 'lastDocId');
   }
 
   async saveTiles(docId: string, rev: number, tiles: TilePlanes[]): Promise<void> {
@@ -122,33 +200,42 @@ export class Persistence {
         blob: data,
       });
     }
-    const tx = this.db.transaction('tiles', 'readwrite');
-    for (const r of rows) void tx.store.put(r);
-    await tx.done;
+    try {
+      const tx = this.db.transaction('tiles', 'readwrite');
+      for (const r of rows) void tx.store.put(r);
+      await tx.done;
+    } catch (err) {
+      if (isQuotaError(err)) throw new StorageFullError(err);
+      throw err;
+    }
   }
 
   async loadTiles(docId: string): Promise<TilePlanes[]> {
     const rows = await this.db.getAllFromIndex('tiles', 'docId', docId);
     const out: TilePlanes[] = [];
     for (const r of rows) {
-      const buf = await inflate(r.blob, r.compressed);
-      const [lp, lh, lq] = r.lens;
-      out.push({
-        tile: r.tile,
-        w: r.w,
-        h: r.h,
-        paint: buf.slice(0, lp),
-        height: buf.slice(lp, lp + lh),
-        phys: buf.slice(lp + lh, lp + lh + lq),
-      });
+      try {
+        const buf = await inflate(r.blob, r.compressed);
+        const [lp, lh, lq] = r.lens;
+        if (buf.byteLength < lp + lh + lq) continue; // truncated row: skip rather than corrupt the canvas
+        out.push({
+          tile: r.tile,
+          w: r.w,
+          h: r.h,
+          paint: buf.slice(0, lp),
+          height: buf.slice(lp, lp + lh),
+          phys: buf.slice(lp + lh, lp + lh + lq),
+        });
+      } catch (err) {
+        console.warn('[linseed] skipping unreadable tile', r.key, err);
+      }
     }
     return out;
   }
 
   async deleteTiles(docId: string): Promise<void> {
     const tx = this.db.transaction('tiles', 'readwrite');
-    const keys = await tx.store.index('docId').getAllKeys(docId);
-    for (const k of keys) void tx.store.delete(k);
+    for (const k of await tx.store.index('docId').getAllKeys(docId)) void tx.store.delete(k);
     await tx.done;
   }
 
