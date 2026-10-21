@@ -84,8 +84,8 @@ async function inflate(buf: ArrayBuffer, compressed: boolean): Promise<ArrayBuff
 const strokeKey = (docId: string, index: number) => `${docId}:${String(index).padStart(7, '0')}`;
 
 export class Persistence {
-  /** Number of strokes per document known to match what is stored. */
-  private readonly synced = new Map<string, number>();
+  /** Stroke ids per document, in index order, known to match what is stored. */
+  private readonly synced = new Map<string, string[]>();
 
   private constructor(private readonly db: IDBPDatabase<LinseedDB>) {}
 
@@ -121,12 +121,19 @@ export class Persistence {
     try {
       const row: DocRow = { ...doc, strokes: [], strokeCount: doc.strokes.length };
       await this.db.put('docs', row);
-      const have = this.synced.get(doc.id) ?? (await this.countStrokes(doc.id));
+      const have = this.synced.get(doc.id) ?? (await this.storedStrokeIds(doc.id));
+      // Rewrite from the first index whose stroke differs (undo + new stroke
+      // truncates the history and appends), delete whatever is left beyond.
+      let from = 0;
+      while (
+        from < have.length &&
+        from < doc.strokes.length &&
+        have[from] === doc.strokes[from]!.id
+      )
+        from++;
       const tx = this.db.transaction('strokes', 'readwrite');
-      if (doc.strokes.length < have) {
-        for (let i = doc.strokes.length; i < have; i++) void tx.store.delete(strokeKey(doc.id, i));
-      }
-      const from = Math.min(have, doc.strokes.length);
+      for (let i = doc.strokes.length; i < have.length; i++)
+        void tx.store.delete(strokeKey(doc.id, i));
       for (let i = from; i < doc.strokes.length; i++) {
         void tx.store.put({
           key: strokeKey(doc.id, i),
@@ -136,15 +143,20 @@ export class Persistence {
         });
       }
       await tx.done;
-      this.synced.set(doc.id, doc.strokes.length);
+      this.synced.set(
+        doc.id,
+        doc.strokes.map((s) => s.id),
+      );
     } catch (err) {
       if (isQuotaError(err)) throw new StorageFullError(err);
       throw err;
     }
   }
 
-  private async countStrokes(docId: string): Promise<number> {
-    return this.db.countFromIndex('strokes', 'docId', docId);
+  private async storedStrokeIds(docId: string): Promise<string[]> {
+    const rows = await this.db.getAllFromIndex('strokes', 'docId', docId);
+    rows.sort((a, b) => a.index - b.index);
+    return rows.map((r) => r.stroke.id);
   }
 
   async loadDocument(id: string): Promise<PaintingDocument | null> {
@@ -154,7 +166,10 @@ export class Persistence {
     rows.sort((a, b) => a.index - b.index);
     const { strokeCount: _count, ...rest } = raw;
     const doc = migrateDocument({ ...rest, strokes: rows.map((r) => r.stroke) });
-    this.synced.set(id, doc.strokes.length);
+    this.synced.set(
+      id,
+      doc.strokes.map((s) => s.id),
+    );
     return doc;
   }
 
