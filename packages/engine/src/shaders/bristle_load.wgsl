@@ -21,7 +21,7 @@
 // per bristle: start, count into `order`
 @group(0) @binding(6) var<storage, read> ranges: array<vec2u>;
 @group(0) @binding(7) var<storage, read_write> bstate: array<vec4f>;
-// 2 vec4 per splat: [r, g, b, depositMass], [pickupMass, wet, hiding, 0]
+// 2 vec4 per splat: [r, g, b, depositMass], [pickupMass, wet, hiding, tipFill]
 @group(0) @binding(8) var<storage, read_write> sout: array<vec4f>;
 // travel distance of each substep (px)
 @group(0) @binding(9) var<storage, read> stepDs: array<f32>;
@@ -57,7 +57,10 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     let g0 = geom[2u * s];
     let g1 = geom[2u * s + 1u];
     let force = min(g0.w, 1.5);
-    let ds = stepDs[u32(g1.w)];
+    // A viscous film transfers less when the contact is brief: fast strokes
+    // lay thinner paint and pick up less (rate-dependent transfer).
+    let speed = length(g1.xy);
+    let ds = stepDs[u32(g1.w)] * (0.55 + 0.45 / (1.0 + speed / 1200.0));
     let p = clamp(vec2i(floor(g0.xy)), vec2i(0), U.canvas.xy - 1);
     let cp = textureLoad(paintTex, p, 0);
     let ch = textureLoad(heightTex, p, 0).r;
@@ -90,7 +93,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     tipMass = tipMass - deposit;
 
     sout[2u * s] = vec4f(tip, deposit);
-    sout[2u * s + 1u] = vec4f(pickup, wet, tipHiding, 0.0);
+    sout[2u * s + 1u] = vec4f(pickup, wet, tipHiding, tipMass / tipCap);
   }
 
   bstate[3u * b] = vec4f(res, load);

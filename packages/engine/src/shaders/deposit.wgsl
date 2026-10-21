@@ -68,8 +68,15 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
       paint.a = min(paint.a, 1.0 - exp(-h / kCov));
     }
 
-    // Deposit.
-    let dep = o0.w * w;
+    // Deposit. A nearly empty tip only touches the high points of the
+    // surface (dry brushing): the weave tops on bare or thin paint, a flat
+    // ~0.5 reference where thick paint has buried the weave.
+    let fill = o1.w;
+    let burial = clamp(h / (2.0 * U.params3.z + 1.0), 0.0, 1.0);
+    let surfaceTop = sub.r * (1.0 - burial) + 0.5 * burial;
+    let thr = 1.1 - 1.3 * fill;
+    let gate = smoothstep(thr - 0.15, thr + 0.15, surfaceTop);
+    let dep = o0.w * w * gate;
     if (dep > 0.0) {
       let hOld = h;
       let wetOld = phys.x;

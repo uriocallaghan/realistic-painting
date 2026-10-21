@@ -74,6 +74,25 @@ fn ggx_spec(n: vec3f, l: vec3f, v: vec3f, rough: f32, f0: vec3f) -> vec3f {
   return D * G * F / (4.0 * nv * nl + 1e-4) * nl;
 }
 
+// Fraction of the key light reaching a point: march a few steps towards the
+// light over the height field and compare against the light's elevation.
+// Ridges cast short, soft micro-shadows under raking light.
+fn key_shadow(c: vec2f, h0: f32, l: vec3f, pitch: f32) -> f32 {
+  let horiz = length(l.xy);
+  if (horiz < 1e-3) { return 1.0; }
+  let dir = l.xy / horiz;
+  let tanEl = l.z / horiz;
+  var occ = 0.0;
+  for (var i = 1; i <= 4; i = i + 1) {
+    let dist = f32(i) * 1.5;
+    let sp = clamp(vec2i(floor(c + dir * dist)), vec2i(0), vec2i(U.canvas.xy) - 1);
+    let hs = textureLoad(heightTex, sp, 0).r;
+    let rise = (hs - h0) / (dist * pitch);
+    occ = max(occ, rise - tanEl);
+  }
+  return 1.0 - clamp(occ * 2.5, 0.0, 0.85);
+}
+
 fn heat(t: f32) -> vec3f {
   let x = clamp(t, 0.0, 1.0);
   return vec3f(smoothstep(0.3, 0.9, x), smoothstep(0.1, 0.6, x) * (1.0 - smoothstep(0.8, 1.0, x)), 1.0 - smoothstep(0.0, 0.5, x));
@@ -136,7 +155,7 @@ fn fs_main(in: VSOut) -> @location(0) vec4f {
   let v = vec3f(0.0, 0.0, 1.0);
 
   let l0 = U.light0.xyz;
-  let i0 = U.light0.w;
+  let i0 = U.light0.w * key_shadow(c, h, l0, U.canvas.z);
   let nl0 = max(dot(n, l0), 0.0);
   let diff0 = albedo * nl0 * i0;
   let spec0 = ggx_spec(n, l0, v, rough, f0) * i0;

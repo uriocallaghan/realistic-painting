@@ -18,7 +18,7 @@ import {
   type LoadState,
   type Substep,
 } from '../brush/BristleModel';
-import { brushCapacity, type BrushPreset } from '../brush/presets';
+import { brushCapacity, TIP_FRACTION, type BrushPreset } from '../brush/presets';
 import { kmLite, type PigmentModel, type RGB } from '../pigment/PigmentModel';
 import { StrokeScheduler } from '../stroke/StrokeScheduler';
 import { DEFAULT_SIM_PARAMS, type SimParams } from '../stroke/SimParams';
@@ -241,7 +241,8 @@ export class CpuPipeline {
       for (const s of order[bi]!) {
         const o = s * SPLAT_FLOATS;
         const force = Math.min(g[o + 3]!, 1.5);
-        const ds = steps[g[o + 7]!]!.ds;
+        const speed = Math.hypot(g[o + 4]!, g[o + 5]!);
+        const ds = steps[g[o + 7]!]!.ds * (0.55 + 0.45 / (1 + speed / 1200));
         const px = Math.min(this.w - 1, Math.max(0, Math.floor(g[o]!)));
         const py = Math.min(this.h - 1, Math.max(0, Math.floor(g[o + 1]!)));
         const q = py * this.w + px;
@@ -266,6 +267,7 @@ export class CpuPipeline {
         sout[s * 8 + 4] = r.pickup;
         sout[s * 8 + 5] = st.wet;
         sout[s * 8 + 6] = st.tipHiding;
+        sout[s * 8 + 7] = st.tipMass / (this.capacity * TIP_FRACTION);
       }
       bstate[o8] = st.pigment[0];
       bstate[o8 + 1] = st.pigment[1];
@@ -299,6 +301,7 @@ export class CpuPipeline {
       const pick0 = sout[s * 8 + 4]!;
       const bwet = sout[s * 8 + 5]!;
       const bhide = sout[s * 8 + 6]!;
+      const fill = sout[s * 8 + 7]!;
       const norm = splatNorm(r);
       const x0 = Math.max(0, Math.floor(x - r));
       const x1 = Math.min(this.w - 1, Math.ceil(x + r));
@@ -319,7 +322,11 @@ export class CpuPipeline {
             h = Math.max(0, h - pick);
             cov = Math.min(cov, 1 - Math.exp(-h / kCov));
           }
-          const dep = dep0 * w;
+          const burial = clamp01(h / (2 * this.reliefUm + 1));
+          const surfaceTop = this.substrate[q * 4]! * (1 - burial) + 0.5 * burial;
+          const thr = 1.1 - 1.3 * fill;
+          const gate = smoothstep(thr - 0.15, thr + 0.15, surfaceTop);
+          const dep = dep0 * w * gate;
           if (dep > 0) {
             const hOld = h;
             const wetOld = Q[q * 4]!;
@@ -695,12 +702,35 @@ export class CpuPipeline {
           const F = f0 + (1 - f0) * Math.pow(1 - vh, 5);
           return { s: ((D * G * F) / (4 * nv * nl + 1e-4)) * nl, nl };
         };
+        // key_shadow (render.wgsl)
+        let shadow = 1;
+        {
+          const horiz = Math.hypot(lx, ly);
+          if (horiz >= 1e-3) {
+            const dx = lx / horiz;
+            const dy = ly / horiz;
+            const tanEl = lz / horiz;
+            const px = q % this.w;
+            const py = Math.floor(q / this.w);
+            let occ = 0;
+            for (let i = 1; i <= 4; i++) {
+              const dist = i * 1.5;
+              const sx = Math.min(this.w - 1, Math.max(0, Math.floor(px + 0.5 + dx * dist)));
+              const sy = Math.min(this.h - 1, Math.max(0, Math.floor(py + 0.5 + dy * dist)));
+              const rise = (this.height[sy * this.w + sx]! - hgt) / (dist * this.pxPitch);
+              occ = Math.max(occ, rise - tanEl);
+            }
+            shadow = 1 - clamp01(Math.min(0.85, occ * 2.5));
+          }
+        }
+        const i0s = i0 * shadow;
         const k0 = spec(lx, ly, lz, rough);
         const k1 = spec(fx, fy, fz, Math.max(rough, 0.25));
         const amb = 0.33 * ao * (0.65 + 0.35 * nz);
         const c = alb.map(
           (al) =>
-            (al * amb + al * k0.nl * i0 + k0.s * i0 + al * k1.nl * i1 + k1.s * i1 * 0.5) * exposure,
+            (al * amb + al * k0.nl * i0s + k0.s * i0s + al * k1.nl * i1 + k1.s * i1 * 0.5) *
+            exposure,
         );
         r = srgb(tonemap(c[0]!));
         g = srgb(tonemap(c[1]!));
