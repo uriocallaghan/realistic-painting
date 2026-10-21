@@ -1,0 +1,16 @@
+{
+  "extends": "../tsconfig.base.json",
+  "compilerOptions": {
+    "composite": false,
+    "declaration": false,
+    "declarationMap": false,
+    "noEmit": true,
+    "types": ["@webgpu/types", "node"]
+  },
+  "include": [
+    "**/*.ts",
+    "../playwright.config.ts",
+    "../vitest.config.ts",
+    "../packages/engine/src/wgsl.d.ts"
+  ]
+}

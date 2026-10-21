@@ -1,0 +1,583 @@
+/**
+ * The simulation pipeline: owns the compute pipelines and per-batch buffers,
+ * builds the spatial cell grid on the CPU and records the ordered passes.
+ *
+ * Per batch (≤ 32 substeps):
+ *   snapshot(rect) → P1 bristle_load → P2 deposit → snapshot → P3 displace →
+ *   snapshot → P4 mixwet → shade(rect + halo)
+ * Drying (P5) runs on a timer over window-sized chunks of the whole canvas.
+ */
+import type {
+  BindGroup,
+  CommandRecorder,
+  ComputePipeline,
+  GpuBackend,
+  GpuBuffer,
+} from '../gpu/Backend';
+import { composeShader } from '../gpu/ShaderCatalog';
+import type { PigmentModel } from '../pigment/PigmentModel';
+import type { CanvasState } from '../canvas/CanvasState';
+import { SUBSTRATE_PRESETS } from '../canvas/CanvasState';
+import type { Rect } from '../canvas/Rect';
+import { clampRect, expandRect } from '../canvas/Rect';
+import type { BrushPreset } from '../brush/presets';
+import { SPLAT_FLOATS } from '../brush/BristleModel';
+import type { SimParams } from './SimParams';
+
+export const MAX_BRISTLES = 256;
+export const MAX_SUBSTEPS_PER_BATCH = 32;
+export const MAX_SPLATS = MAX_BRISTLES * MAX_SUBSTEPS_PER_BATCH;
+const CELL_SIZE = 16;
+const MAX_CELLS = (1024 / CELL_SIZE) * (1024 / CELL_SIZE);
+const MAX_CELL_ITEMS = MAX_SPLATS * 4;
+/** halo around the contact bbox: displacement (3 px) + mixing (1 px) + kernel growth */
+const SIM_HALO = 6;
+/** shade needs the Sobel ring plus the AO radius */
+const SHADE_HALO = 8;
+
+export interface BatchInput {
+  /** [x, y, r, force, vx, vy, bristle, substep] × count */
+  geom: Float32Array;
+  count: number;
+  bbox: { x0: number; y0: number; x1: number; y1: number };
+  /** travel distance per substep index */
+  stepDs: Float32Array;
+  bristleCount: number;
+  /** seconds covered by this batch */
+  dt: number;
+}
+
+export interface BatchResult {
+  rect: Rect;
+  shadeRect: Rect;
+  splats: number;
+}
+
+export class Pipeline {
+  private pBristle!: ComputePipeline;
+  private pDeposit!: ComputePipeline;
+  private pDisplace!: ComputePipeline;
+  private pMixwet!: ComputePipeline;
+  private pDry!: ComputePipeline;
+  private pShade!: ComputePipeline;
+  private pSubstrate!: ComputePipeline;
+
+  private readonly uniform: GpuBuffer;
+  private readonly uniformData = new ArrayBuffer(96);
+  private readonly uI32 = new Int32Array(this.uniformData, 0, 8);
+  private readonly uF32 = new Float32Array(this.uniformData, 32, 16);
+  private readonly substrateUniform: GpuBuffer;
+
+  private readonly geom: GpuBuffer;
+  private readonly order: GpuBuffer;
+  private readonly ranges: GpuBuffer;
+  private readonly bstate: GpuBuffer;
+  private readonly sout: GpuBuffer;
+  private readonly stepDs: GpuBuffer;
+  private readonly cellStart: GpuBuffer;
+  private readonly cellCount: GpuBuffer;
+  private readonly cellItems: GpuBuffer;
+
+  // CPU scratch
+  private readonly orderCpu = new Uint32Array(MAX_SPLATS);
+  private readonly rangesCpu = new Uint32Array(MAX_BRISTLES * 2);
+  private readonly perBristle = new Uint32Array(MAX_BRISTLES);
+  private readonly cellCountCpu = new Uint32Array(MAX_CELLS);
+  private readonly cellStartCpu = new Uint32Array(MAX_CELLS);
+  private readonly cellCursor = new Uint32Array(MAX_CELLS);
+  private readonly cellItemsCpu = new Uint32Array(MAX_CELL_ITEMS);
+
+  private bgBristle!: BindGroup;
+  private bgDeposit!: BindGroup;
+  private bgDisplace!: BindGroup;
+  private bgMixwet!: BindGroup;
+  private bgDry!: BindGroup;
+  private bgShade!: BindGroup;
+  private boundGeneration = -1;
+
+  private brush: BrushPreset | null = null;
+  private dryClock = 0;
+
+  constructor(
+    private readonly backend: GpuBackend,
+    private readonly canvas: CanvasState,
+    private pigment: PigmentModel,
+    public params: SimParams,
+  ) {
+    const b = backend;
+    this.uniform = b.createBuffer({
+      label: 'frame-uniforms',
+      size: 96,
+      usage: { uniform: true, copyDst: true },
+    });
+    this.substrateUniform = b.createBuffer({
+      label: 'substrate-uniforms',
+      size: 32,
+      usage: { uniform: true, copyDst: true },
+    });
+    this.geom = b.createBuffer({
+      label: 'splat-geom',
+      size: MAX_SPLATS * SPLAT_FLOATS * 4,
+      usage: { storage: true, copyDst: true },
+    });
+    this.order = b.createBuffer({
+      label: 'splat-order',
+      size: MAX_SPLATS * 4,
+      usage: { storage: true, copyDst: true },
+    });
+    this.ranges = b.createBuffer({
+      label: 'bristle-ranges',
+      size: MAX_BRISTLES * 8,
+      usage: { storage: true, copyDst: true },
+    });
+    this.bstate = b.createBuffer({
+      label: 'bristle-state',
+      size: MAX_BRISTLES * 32,
+      usage: { storage: true, copyDst: true },
+    });
+    this.sout = b.createBuffer({
+      label: 'splat-out',
+      size: MAX_SPLATS * 32,
+      usage: { storage: true, copyDst: true },
+    });
+    this.stepDs = b.createBuffer({
+      label: 'step-ds',
+      size: MAX_SUBSTEPS_PER_BATCH * 4,
+      usage: { storage: true, copyDst: true },
+    });
+    this.cellStart = b.createBuffer({
+      label: 'cell-start',
+      size: MAX_CELLS * 4,
+      usage: { storage: true, copyDst: true },
+    });
+    this.cellCount = b.createBuffer({
+      label: 'cell-count',
+      size: MAX_CELLS * 4,
+      usage: { storage: true, copyDst: true },
+    });
+    this.cellItems = b.createBuffer({
+      label: 'cell-items',
+      size: MAX_CELL_ITEMS * 4,
+      usage: { storage: true, copyDst: true },
+    });
+    this.compile();
+  }
+
+  get pigmentModel(): PigmentModel {
+    return this.pigment;
+  }
+
+  setPigmentModel(model: PigmentModel): void {
+    if (model.id === this.pigment.id) return;
+    this.pigment = model;
+    this.compile();
+    this.boundGeneration = -1;
+  }
+
+  private compile(): void {
+    const b = this.backend;
+    const pw = this.pigment.wgsl;
+    this.pBristle = b.createComputePipeline({
+      label: 'bristle_load',
+      code: composeShader('bristle_load', pw),
+      entry: 'main',
+      bindings: [
+        { binding: 0, kind: 'uniform' },
+        { binding: 1, kind: 'texture', format: 'rgba16float' },
+        { binding: 2, kind: 'texture', format: 'r32float' },
+        { binding: 3, kind: 'texture', format: 'rgba16float' },
+        { binding: 4, kind: 'storage-read' },
+        { binding: 5, kind: 'storage-read' },
+        { binding: 6, kind: 'storage-read' },
+        { binding: 7, kind: 'storage-rw' },
+        { binding: 8, kind: 'storage-rw' },
+        { binding: 9, kind: 'storage-read' },
+      ],
+    });
+    this.pDeposit = b.createComputePipeline({
+      label: 'deposit',
+      code: composeShader('deposit', pw),
+      entry: 'main',
+      bindings: [
+        { binding: 0, kind: 'uniform' },
+        { binding: 1, kind: 'texture', format: 'rgba16float' },
+        { binding: 2, kind: 'texture', format: 'r32float' },
+        { binding: 3, kind: 'texture', format: 'rgba16float' },
+        { binding: 4, kind: 'texture', format: 'rgba8unorm' },
+        { binding: 5, kind: 'storage-texture-write', format: 'rgba16float' },
+        { binding: 6, kind: 'storage-texture-write', format: 'r32float' },
+        { binding: 7, kind: 'storage-texture-write', format: 'rgba16float' },
+        { binding: 8, kind: 'storage-read' },
+        { binding: 9, kind: 'storage-read' },
+        { binding: 10, kind: 'storage-read' },
+        { binding: 11, kind: 'storage-read' },
+        { binding: 12, kind: 'storage-read' },
+      ],
+    });
+    this.pDisplace = b.createComputePipeline({
+      label: 'displace',
+      code: composeShader('displace', pw),
+      entry: 'main',
+      bindings: [
+        { binding: 0, kind: 'uniform' },
+        { binding: 1, kind: 'texture', format: 'rgba16float' },
+        { binding: 2, kind: 'texture', format: 'r32float' },
+        { binding: 3, kind: 'texture', format: 'rgba16float' },
+        { binding: 4, kind: 'storage-texture-write', format: 'rgba16float' },
+        { binding: 5, kind: 'storage-texture-write', format: 'r32float' },
+        { binding: 6, kind: 'storage-texture-write', format: 'rgba16float' },
+        { binding: 7, kind: 'storage-read' },
+        { binding: 8, kind: 'storage-read' },
+        { binding: 9, kind: 'storage-read' },
+        { binding: 10, kind: 'storage-read' },
+      ],
+    });
+    this.pMixwet = b.createComputePipeline({
+      label: 'mixwet',
+      code: composeShader('mixwet', pw),
+      entry: 'main',
+      bindings: [
+        { binding: 0, kind: 'uniform' },
+        { binding: 1, kind: 'texture', format: 'rgba16float' },
+        { binding: 2, kind: 'texture', format: 'r32float' },
+        { binding: 3, kind: 'texture', format: 'rgba16float' },
+        { binding: 4, kind: 'storage-texture-write', format: 'rgba16float' },
+        { binding: 5, kind: 'storage-texture-write', format: 'r32float' },
+        { binding: 6, kind: 'storage-texture-write', format: 'rgba16float' },
+      ],
+    });
+    this.pDry = b.createComputePipeline({
+      label: 'dry',
+      code: composeShader('dry'),
+      entry: 'main',
+      bindings: [
+        { binding: 0, kind: 'uniform' },
+        { binding: 1, kind: 'texture', format: 'r32float' },
+        { binding: 2, kind: 'texture', format: 'rgba16float' },
+        { binding: 3, kind: 'storage-texture-write', format: 'rgba16float' },
+      ],
+    });
+    this.pShade = b.createComputePipeline({
+      label: 'shade',
+      code: composeShader('shade'),
+      entry: 'main',
+      bindings: [
+        { binding: 0, kind: 'uniform' },
+        { binding: 1, kind: 'texture', format: 'r32float' },
+        { binding: 2, kind: 'texture', format: 'rgba16float' },
+        { binding: 3, kind: 'texture', format: 'rgba8unorm' },
+        { binding: 4, kind: 'storage-texture-write', format: 'rgba16float' },
+      ],
+    });
+    this.pSubstrate = b.createComputePipeline({
+      label: 'substrate',
+      code: composeShader('substrate'),
+      entry: 'main',
+      bindings: [
+        { binding: 0, kind: 'uniform' },
+        { binding: 1, kind: 'storage-texture-write', format: 'rgba8unorm' },
+      ],
+    });
+  }
+
+  private ensureBindGroups(): void {
+    if (this.boundGeneration === this.canvas.generation) return;
+    const b = this.backend;
+    const c = this.canvas;
+    this.bgBristle = b.createBindGroup('bg-bristle', this.pBristle, [
+      { binding: 0, buffer: this.uniform },
+      { binding: 1, texture: c.paint },
+      { binding: 2, texture: c.height_ },
+      { binding: 3, texture: c.phys },
+      { binding: 4, buffer: this.geom },
+      { binding: 5, buffer: this.order },
+      { binding: 6, buffer: this.ranges },
+      { binding: 7, buffer: this.bstate },
+      { binding: 8, buffer: this.sout },
+      { binding: 9, buffer: this.stepDs },
+    ]);
+    this.bgDeposit = b.createBindGroup('bg-deposit', this.pDeposit, [
+      { binding: 0, buffer: this.uniform },
+      { binding: 1, texture: c.winPaint },
+      { binding: 2, texture: c.winHeight },
+      { binding: 3, texture: c.winPhys },
+      { binding: 4, texture: c.substrate },
+      { binding: 5, texture: c.paint },
+      { binding: 6, texture: c.height_ },
+      { binding: 7, texture: c.phys },
+      { binding: 8, buffer: this.geom },
+      { binding: 9, buffer: this.sout },
+      { binding: 10, buffer: this.cellStart },
+      { binding: 11, buffer: this.cellCount },
+      { binding: 12, buffer: this.cellItems },
+    ]);
+    this.bgDisplace = b.createBindGroup('bg-displace', this.pDisplace, [
+      { binding: 0, buffer: this.uniform },
+      { binding: 1, texture: c.winPaint },
+      { binding: 2, texture: c.winHeight },
+      { binding: 3, texture: c.winPhys },
+      { binding: 4, texture: c.paint },
+      { binding: 5, texture: c.height_ },
+      { binding: 6, texture: c.phys },
+      { binding: 7, buffer: this.geom },
+      { binding: 8, buffer: this.cellStart },
+      { binding: 9, buffer: this.cellCount },
+      { binding: 10, buffer: this.cellItems },
+    ]);
+    this.bgMixwet = b.createBindGroup('bg-mixwet', this.pMixwet, [
+      { binding: 0, buffer: this.uniform },
+      { binding: 1, texture: c.winPaint },
+      { binding: 2, texture: c.winHeight },
+      { binding: 3, texture: c.winPhys },
+      { binding: 4, texture: c.paint },
+      { binding: 5, texture: c.height_ },
+      { binding: 6, texture: c.phys },
+    ]);
+    this.bgDry = b.createBindGroup('bg-dry', this.pDry, [
+      { binding: 0, buffer: this.uniform },
+      { binding: 1, texture: c.winHeight },
+      { binding: 2, texture: c.winPhys },
+      { binding: 3, texture: c.phys },
+    ]);
+    this.bgShade = b.createBindGroup('bg-shade', this.pShade, [
+      { binding: 0, buffer: this.uniform },
+      { binding: 1, texture: c.height_ },
+      { binding: 2, texture: c.paint },
+      { binding: 3, texture: c.substrate },
+      { binding: 4, texture: c.shade },
+    ]);
+    this.boundGeneration = this.canvas.generation;
+  }
+
+  /** Write the frame uniform block. Must be followed by a submit before the next write. */
+  private writeUniforms(rect: Rect, cellsPerRow: number, dt: number, docTime: number): void {
+    const c = this.canvas;
+    const p = this.params;
+    const brush = this.brush;
+    const preset = SUBSTRATE_PRESETS[c.spec.substratePreset];
+    this.uI32.set([rect.x, rect.y, rect.w, rect.h, c.width, c.height, CELL_SIZE, cellsPerRow]);
+    this.uF32.set([
+      c.spec.pxPitchUm,
+      dt,
+      docTime,
+      0,
+      brush?.depositRate ?? 0,
+      brush?.pickupRate ?? 0,
+      brush?.capacity ?? 0,
+      brush?.groove ?? 0,
+      p.kCov,
+      p.grooveCap,
+      p.displaceGain,
+      p.mixGain,
+      p.wetTau,
+      p.leveling,
+      preset.reliefUm,
+      1,
+    ]);
+    this.backend.writeBuffer(this.uniform, 0, new Uint8Array(this.uniformData));
+  }
+
+  /** Generate the substrate texture for the current document. */
+  generateSubstrate(): void {
+    const c = this.canvas;
+    const preset = SUBSTRATE_PRESETS[c.spec.substratePreset];
+    const presetIndex = ['linen-fine', 'linen-medium', 'cotton-coarse', 'panel-smooth'].indexOf(
+      c.spec.substratePreset,
+    );
+    const data = new ArrayBuffer(32);
+    new Int32Array(data, 0, 4).set([c.width, c.height, presetIndex, 0]);
+    new Float32Array(data, 16, 4).set([
+      (c.spec.substrateSeed % 1000) / 7.0,
+      preset.periodPx,
+      preset.gesso,
+      preset.absorb,
+    ]);
+    this.backend.writeBuffer(this.substrateUniform, 0, new Uint8Array(data));
+    const bg = this.backend.createBindGroup('bg-substrate', this.pSubstrate, [
+      { binding: 0, buffer: this.substrateUniform },
+      { binding: 1, texture: c.substrate },
+    ]);
+    const rec = this.backend.beginCommands('substrate');
+    rec.compute(
+      this.pSubstrate,
+      bg,
+      Math.ceil(c.width / 8),
+      Math.ceil(c.height / 8),
+      1,
+      'substrate',
+    );
+    void rec.submit();
+  }
+
+  /** Recompute normals + AO for `rect` (already expanded by the caller if needed). Own submit. */
+  shade(rect: Rect, wantTiming = false): Promise<Map<string, number> | null> {
+    this.ensureBindGroups();
+    const r = clampRect(rect, this.canvas.width, this.canvas.height);
+    if (r.w <= 0 || r.h <= 0) return Promise.resolve(null);
+    this.writeUniforms(r, 1, 0, 0);
+    const rec = this.backend.beginCommands('shade', wantTiming);
+    rec.compute(this.pShade, this.bgShade, Math.ceil(r.w / 8), Math.ceil(r.h / 8), 1, 'shade');
+    return rec.submit();
+  }
+
+  /** Shade the whole canvas (after load / undo of large regions). */
+  shadeAll(): void {
+    void this.shade({ x: 0, y: 0, w: this.canvas.width, h: this.canvas.height });
+  }
+
+  /** Upload the per-bristle pigment/load state at the start of a stroke. */
+  beginStroke(brush: BrushPreset, bristleState: Float32Array): void {
+    this.brush = brush;
+    this.backend.writeBuffer(this.bstate, 0, bristleState);
+  }
+
+  endStroke(): void {
+    this.brush = null;
+  }
+
+  /**
+   * Run one batch of contacts. Records and submits its own command list and
+   * returns the modified rect. `beforeSim` lets the caller snapshot undo tiles
+   * into the same command list before anything is modified.
+   */
+  runBatch(
+    input: BatchInput,
+    docTime: number,
+    wantTiming: boolean,
+    beforeSim?: (rec: CommandRecorder, rect: Rect) => void,
+  ): { result: BatchResult; timings: Promise<Map<string, number> | null> } | null {
+    if (!this.brush || input.count === 0) return null;
+    this.ensureBindGroups();
+    const c = this.canvas;
+    const bb = input.bbox;
+    const rect = c.clampToWindow(
+      expandRect({ x: bb.x0, y: bb.y0, w: bb.x1 - bb.x0, h: bb.y1 - bb.y0 }, SIM_HALO),
+    );
+    if (rect.w <= 0 || rect.h <= 0) return null;
+    const cols = Math.ceil(rect.w / CELL_SIZE);
+    const rows = Math.ceil(rect.h / CELL_SIZE);
+    const nCells = cols * rows;
+    const count = Math.min(input.count, MAX_SPLATS);
+    const g = input.geom;
+
+    // ---- bristle-major order (preserves substep order within a bristle)
+    const nb = Math.min(input.bristleCount, MAX_BRISTLES);
+    this.perBristle.fill(0, 0, nb);
+    for (let i = 0; i < count; i++) this.perBristle[g[i * SPLAT_FLOATS + 6]!]!++;
+    let acc = 0;
+    for (let b = 0; b < nb; b++) {
+      this.rangesCpu[b * 2] = acc;
+      this.rangesCpu[b * 2 + 1] = this.perBristle[b]!;
+      acc += this.perBristle[b]!;
+      this.perBristle[b] = this.rangesCpu[b * 2]!;
+    }
+    for (let i = 0; i < count; i++) {
+      const b = g[i * SPLAT_FLOATS + 6]!;
+      this.orderCpu[this.perBristle[b]!++] = i;
+    }
+
+    // ---- cell grid (circle radius × 1.6 so the displacement pass can reuse it)
+    this.cellCountCpu.fill(0, 0, nCells);
+    const cellOf = (i: number, visit: (cell: number) => void) => {
+      const o = i * SPLAT_FLOATS;
+      const x = g[o]! - rect.x;
+      const y = g[o + 1]! - rect.y;
+      const r = g[o + 2]! * 1.6 + 0.5;
+      const cx0 = Math.max(0, Math.floor((x - r) / CELL_SIZE));
+      const cy0 = Math.max(0, Math.floor((y - r) / CELL_SIZE));
+      const cx1 = Math.min(cols - 1, Math.floor((x + r) / CELL_SIZE));
+      const cy1 = Math.min(rows - 1, Math.floor((y + r) / CELL_SIZE));
+      for (let cy = cy0; cy <= cy1; cy++) for (let cx = cx0; cx <= cx1; cx++) visit(cy * cols + cx);
+    };
+    for (let i = 0; i < count; i++) cellOf(i, (cell) => this.cellCountCpu[cell]!++);
+    let total = 0;
+    for (let cIdx = 0; cIdx < nCells; cIdx++) {
+      this.cellStartCpu[cIdx] = total;
+      this.cellCursor[cIdx] = total;
+      total += this.cellCountCpu[cIdx]!;
+    }
+    if (total > MAX_CELL_ITEMS) return null;
+    for (let i = 0; i < count; i++)
+      cellOf(i, (cell) => (this.cellItemsCpu[this.cellCursor[cell]!++] = i));
+
+    // ---- uploads (ordered before this batch's submit)
+    const be = this.backend;
+    be.writeBuffer(this.geom, 0, g.subarray(0, count * SPLAT_FLOATS));
+    be.writeBuffer(this.order, 0, this.orderCpu.subarray(0, count));
+    // Zero the ranges of unused bristle slots so stale counts from a previous brush never run.
+    this.rangesCpu.fill(0, nb * 2);
+    be.writeBuffer(this.ranges, 0, this.rangesCpu);
+    be.writeBuffer(this.stepDs, 0, input.stepDs);
+    be.writeBuffer(this.cellStart, 0, this.cellStartCpu.subarray(0, nCells));
+    be.writeBuffer(this.cellCount, 0, this.cellCountCpu.subarray(0, nCells));
+    be.writeBuffer(this.cellItems, 0, this.cellItemsCpu.subarray(0, Math.max(total, 1)));
+    this.writeUniforms(rect, cols, input.dt, docTime);
+
+    // ---- passes
+    const rec = be.beginCommands('sim-batch', wantTiming);
+    beforeSim?.(rec, rect);
+    const wx = Math.ceil(rect.w / 8);
+    const wy = Math.ceil(rect.h / 8);
+    c.snapshot(rec, rect);
+    rec.compute(this.pBristle, this.bgBristle, Math.ceil(nb / 64), 1, 1, 'bristle_load');
+    rec.compute(this.pDeposit, this.bgDeposit, wx, wy, 1, 'deposit');
+    if (this.params.passes.displace) {
+      c.snapshot(rec, rect);
+      rec.compute(this.pDisplace, this.bgDisplace, wx, wy, 1, 'displace');
+    }
+    if (this.params.passes.mixwet) {
+      c.snapshot(rec, rect);
+      rec.compute(this.pMixwet, this.bgMixwet, wx, wy, 1, 'mixwet');
+    }
+    const timings = rec.submit();
+    // Shade in a second submit: its uniform rect differs.
+    const shadeRect = clampRect(expandRect(rect, SHADE_HALO), c.width, c.height);
+    const shadeTimings = this.shade(shadeRect, wantTiming);
+    const merged = Promise.all([timings, shadeTimings]).then(([a, b]) => {
+      if (!a && !b) return null;
+      const out = new Map<string, number>(a ?? []);
+      for (const [k, v] of b ?? []) out.set(k, (out.get(k) ?? 0) + v);
+      return out;
+    });
+    return { result: { rect, shadeRect, splats: count }, timings: merged };
+  }
+
+  /** Advance drying by `dt` seconds of document time; runs at most every 0.4 s. */
+  tickDrying(dt: number): void {
+    if (!this.params.passes.drying) return;
+    this.dryClock += dt;
+    if (this.dryClock < 0.4) return;
+    const elapsed = this.dryClock;
+    this.dryClock = 0;
+    this.ensureBindGroups();
+    const c = this.canvas;
+    const win = c.windowSize;
+    for (let y = 0; y < c.height; y += win) {
+      for (let x = 0; x < c.width; x += win) {
+        const rect = clampRect({ x, y, w: win, h: win }, c.width, c.height);
+        this.writeUniforms(rect, 1, elapsed, 0);
+        const rec = this.backend.beginCommands('dry');
+        c.snapshot(rec, rect, { height: true, phys: true });
+        rec.compute(this.pDry, this.bgDry, Math.ceil(rect.w / 8), Math.ceil(rect.h / 8), 1, 'dry');
+        void rec.submit();
+      }
+    }
+  }
+
+  destroy(): void {
+    for (const b of [
+      this.uniform,
+      this.substrateUniform,
+      this.geom,
+      this.order,
+      this.ranges,
+      this.bstate,
+      this.sout,
+      this.stepDs,
+      this.cellStart,
+      this.cellCount,
+      this.cellItems,
+    ])
+      b.destroy();
+  }
+}

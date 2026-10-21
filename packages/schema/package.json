@@ -1,0 +1,16 @@
+{
+  "name": "@linseed/schema",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Versioned document schema for Linseed paintings (pure types + zod validation, zero platform deps)",
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "default": "./src/index.ts"
+    }
+  },
+  "dependencies": {
+    "zod": "^4.6.0"
+  }
+}

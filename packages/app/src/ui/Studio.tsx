@@ -1,0 +1,389 @@
+import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import type { Engine, Persistence, ViewMode, ViewTransform } from '@linseed/engine';
+import { brushById } from '@linseed/engine';
+import type { BrushLoad } from '@linseed/schema';
+import { PointerCapture } from '../input/PointerCapture';
+import { TopBar } from './TopBar';
+import { Dock, type InspectorKind } from './Dock';
+import { Inspector } from './Inspector';
+import { LightDial } from './LightDial';
+import { Menu } from './Menu';
+import { Lab } from '../lab/Lab';
+import { exportPng } from './exportPng';
+
+export interface BrushState {
+  brushId: string;
+  size: number;
+  load: BrushLoad;
+}
+
+const BRUSH_KEY = 'linseed.brush.v1';
+const PENCIL_KEY = 'linseed.pencilSeen';
+const FINGER_KEY = 'linseed.fingerPaints';
+const DPR_CAP = 2;
+
+function loadBrush(): BrushState {
+  try {
+    const raw = localStorage.getItem(BRUSH_KEY);
+    if (raw) return JSON.parse(raw) as BrushState;
+  } catch {
+    /* ignore */
+  }
+  return {
+    brushId: 'hog-flat',
+    size: brushById('hog-flat').defaultSize,
+    load: {
+      primary: 'cadmium-yellow',
+      secondary: 'ultramarine-blue',
+      ratio: 0.45,
+      amount: 0.85,
+      wetness: 0.9,
+    },
+  };
+}
+
+function readFlag(key: string, fallback: boolean): boolean {
+  try {
+    const v = localStorage.getItem(key);
+    return v === null ? fallback : v === '1';
+  } catch {
+    return fallback;
+  }
+}
+
+export function Studio({
+  engine,
+  persistence,
+  canvasRef,
+}: {
+  engine: Engine;
+  persistence: Persistence | null;
+  canvasRef: RefObject<HTMLCanvasElement | null>;
+}) {
+  const [brush, setBrushState] = useState<BrushState>(loadBrush);
+  const brushRef = useRef(brush);
+  const [inspector, setInspector] = useState<InspectorKind | null>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [toast, setToast] = useState<string | null>(null);
+  const [, bump] = useState(0);
+  const [lab, setLab] = useState(
+    () => new URLSearchParams(location.search).get('lab') === '1' || readFlag('linseed.lab', false),
+  );
+  const [viewMode, setViewModeState] = useState<ViewMode>('rendered');
+  const [fingerPaints, setFingerPaintsState] = useState(() =>
+    readFlag(FINGER_KEY, !readFlag(PENCIL_KEY, false)),
+  );
+  const captureRef = useRef<PointerCapture | null>(null);
+  const [probeAt, setProbeAt] = useState<[number, number] | null>(null);
+
+  const setBrush = useCallback((next: BrushState | ((b: BrushState) => BrushState)) => {
+    setBrushState((prev) => {
+      const v = typeof next === 'function' ? next(prev) : next;
+      brushRef.current = v;
+      try {
+        localStorage.setItem(BRUSH_KEY, JSON.stringify(v));
+      } catch {
+        /* ignore */
+      }
+      return v;
+    });
+  }, []);
+
+  const showToast = useCallback((msg: string) => {
+    setToast(msg);
+    window.setTimeout(() => setToast((t) => (t === msg ? null : t)), 2200);
+  }, []);
+
+  // ---- engine change events re-render the chrome (undo state, title…)
+  useEffect(() => engine.on('change', () => bump((n) => n + 1)), [engine]);
+  useEffect(
+    () =>
+      engine.on('lost', () =>
+        showToast('GPU device lost — reload to continue (your work is saved).'),
+      ),
+    [engine, showToast],
+  );
+
+  // ---- view helpers
+  const fitView = useCallback(() => {
+    const c = canvasRef.current;
+    if (!c) return;
+    const sw = c.width;
+    const sh = c.height;
+    const cw = engine.canvasWidth;
+    const ch = engine.canvasHeight;
+    const scale = Math.min(sw / cw, sh / ch) * 0.9;
+    engine.view = { scale, rotation: 0, tx: (sw - cw * scale) / 2, ty: (sh - ch * scale) / 2 };
+  }, [canvasRef, engine]);
+
+  // ---- surface sizing + render loop
+  useEffect(() => {
+    const c = canvasRef.current;
+    if (!c) return;
+    let fitted = false;
+    const resize = () => {
+      const dpr = Math.min(DPR_CAP, window.devicePixelRatio || 1);
+      const w = Math.max(1, Math.round(c.clientWidth * dpr));
+      const h = Math.max(1, Math.round(c.clientHeight * dpr));
+      if (c.width === w && c.height === h && fitted) return;
+      // Keep the canvas centre where it was across resizes / rotation.
+      const prevW = c.width;
+      const prevH = c.height;
+      c.width = w;
+      c.height = h;
+      engine.resizeSurface(w, h);
+      if (captureRef.current) captureRef.current.dpr = dpr;
+      if (!fitted) {
+        fitView();
+        fitted = true;
+      } else {
+        const v = engine.view;
+        engine.view = { ...v, tx: v.tx + (w - prevW) / 2, ty: v.ty + (h - prevH) / 2 };
+      }
+    };
+    resize();
+    const ro = new ResizeObserver(resize);
+    ro.observe(c);
+    window.addEventListener('orientationchange', resize);
+    let raf = 0;
+    const loop = (t: number) => {
+      engine.frame(t);
+      raf = requestAnimationFrame(loop);
+    };
+    raf = requestAnimationFrame(loop);
+    return () => {
+      ro.disconnect();
+      window.removeEventListener('orientationchange', resize);
+      cancelAnimationFrame(raf);
+    };
+  }, [canvasRef, engine, fitView]);
+
+  // ---- pointer input
+  useEffect(() => {
+    const c = canvasRef.current;
+    if (!c) return;
+    const cap = new PointerCapture(c, {
+      getView: () => engine.view,
+      setView: (v: ViewTransform) => {
+        engine.view = v;
+      },
+      onStrokeBegin: (s) => {
+        setInspector(null);
+        setMenuOpen(false);
+        const b = brushRef.current;
+        engine.beginStroke({ brushId: b.brushId, size: b.size, load: b.load }, s);
+      },
+      onStrokeExtend: (s) => engine.extendStroke(s),
+      onStrokeEnd: () => engine.endStroke(),
+      onPenSeen: () => {
+        if (!readFlag(PENCIL_KEY, false)) {
+          try {
+            localStorage.setItem(PENCIL_KEY, '1');
+          } catch {
+            /* ignore */
+          }
+          if (localStorage.getItem(FINGER_KEY) === null) setFingerPaintsState(false);
+        }
+      },
+      onTap: (sx, sy) => {
+        setInspector(null);
+        setMenuOpen(false);
+        setProbeAt([sx, sy]);
+      },
+    });
+    cap.dpr = Math.min(DPR_CAP, window.devicePixelRatio || 1);
+    captureRef.current = cap;
+    return () => {
+      cap.destroy();
+      captureRef.current = null;
+    };
+  }, [canvasRef, engine]);
+
+  useEffect(() => {
+    if (captureRef.current) captureRef.current.fingerPaints = fingerPaints;
+  }, [fingerPaints]);
+
+  const setFingerPaints = useCallback((v: boolean) => {
+    setFingerPaintsState(v);
+    try {
+      localStorage.setItem(FINGER_KEY, v ? '1' : '0');
+    } catch {
+      /* ignore */
+    }
+  }, []);
+
+  // ---- save when backgrounded
+  useEffect(() => {
+    const onVis = () => {
+      if (document.visibilityState === 'hidden') {
+        if (engine.isPainting) engine.endStroke();
+        void engine.saveNow();
+      }
+    };
+    document.addEventListener('visibilitychange', onVis);
+    window.addEventListener('pagehide', onVis);
+    return () => {
+      document.removeEventListener('visibilitychange', onVis);
+      window.removeEventListener('pagehide', onVis);
+    };
+  }, [engine]);
+
+  // ---- keyboard
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const meta = e.metaKey || e.ctrlKey;
+      if (meta && e.key.toLowerCase() === 'z') {
+        e.preventDefault();
+        if (e.shiftKey) engine.redo();
+        else engine.undo();
+      } else if (e.key === 'f' && !meta) fitView();
+      else if (e.key === '[')
+        setBrush((b) => ({
+          ...b,
+          size: Math.max(brushById(b.brushId).sizeRange[0], Math.round(b.size * 0.9)),
+        }));
+      else if (e.key === ']')
+        setBrush((b) => ({
+          ...b,
+          size: Math.min(brushById(b.brushId).sizeRange[1], Math.round(b.size * 1.1) + 1),
+        }));
+      else if (e.key === 'Escape') {
+        setInspector(null);
+        setMenuOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [engine, fitView, setBrush]);
+
+  const setViewMode = useCallback(
+    (m: ViewMode) => {
+      engine.viewMode = m;
+      setViewModeState(m);
+    },
+    [engine],
+  );
+
+  const toggleLab = useCallback(() => {
+    setLab((v) => {
+      const next = !v;
+      try {
+        localStorage.setItem('linseed.lab', next ? '1' : '0');
+      } catch {
+        /* ignore */
+      }
+      engine.collectTimings = next;
+      if (!next) setViewMode('rendered');
+      return next;
+    });
+  }, [engine, setViewMode]);
+
+  useEffect(() => {
+    engine.collectTimings = lab;
+  }, [engine, lab]);
+
+  const onExport = useCallback(async () => {
+    showToast('Rendering export…');
+    try {
+      const px = await engine.exportPixels();
+      await exportPng(px, `${engine.doc.title.replace(/[^\w-]+/g, '-') || 'linseed'}.png`);
+      showToast('Exported');
+    } catch (err) {
+      console.error(err);
+      showToast('Export failed');
+    }
+  }, [engine, showToast]);
+
+  const onNew = useCallback(async () => {
+    await engine.newDocument(undefined, 'Untitled Painting');
+    fitView();
+    setMenuOpen(false);
+    showToast('New canvas');
+  }, [engine, fitView, showToast]);
+
+  const onOpen = useCallback(
+    async (id: string) => {
+      const ok = await engine.loadDocument(id);
+      setMenuOpen(false);
+      if (ok) {
+        fitView();
+        showToast(`Opened ${engine.doc.title}`);
+      }
+    },
+    [engine, fitView, showToast],
+  );
+
+  const preset = useMemo(() => brushById(brush.brushId), [brush.brushId]);
+
+  return (
+    <div className="chrome">
+      <TopBar
+        title={engine.doc.title}
+        strokes={engine.doc.undoCursor}
+        canUndo={engine.canUndo}
+        canRedo={engine.canRedo}
+        onUndo={() => engine.undo()}
+        onRedo={() => engine.redo()}
+        onFit={fitView}
+        onExport={onExport}
+        onMenu={() => {
+          setMenuOpen((v) => !v);
+          setInspector(null);
+        }}
+        menuOpen={menuOpen}
+      />
+      {menuOpen && (
+        <Menu
+          engine={engine}
+          persistence={persistence}
+          fingerPaints={fingerPaints}
+          setFingerPaints={setFingerPaints}
+          lab={lab}
+          toggleLab={toggleLab}
+          onNew={onNew}
+          onOpen={onOpen}
+          onClose={() => setMenuOpen(false)}
+        />
+      )}
+      <Dock
+        brush={brush}
+        preset={preset}
+        active={inspector}
+        onPick={(k) => {
+          setMenuOpen(false);
+          setInspector((cur) => (cur === k ? null : k));
+        }}
+        onClean={() => {
+          setBrush((b) => ({ ...b, load: { ...b.load, secondary: null } }));
+          showToast('Brush cleaned');
+        }}
+      />
+      {inspector && (
+        <Inspector
+          kind={inspector}
+          brush={brush}
+          preset={preset}
+          setBrush={setBrush}
+          engine={engine}
+          onClose={() => setInspector(null)}
+        />
+      )}
+      <LightDial engine={engine} />
+      {lab && (
+        <Lab
+          engine={engine}
+          viewMode={viewMode}
+          setViewMode={setViewMode}
+          brush={brush}
+          probeAt={probeAt}
+          onClose={toggleLab}
+        />
+      )}
+      {toast && (
+        <div className="toast" role="status">
+          {toast}
+        </div>
+      )}
+    </div>
+  );
+}

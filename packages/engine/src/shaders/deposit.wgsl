@@ -1,0 +1,98 @@
+// #include "common.wgsl"
+// Pass 2 — per-pixel gather of every bristle contact in the pixel's cell.
+// Deposits paint mass (height), mixes pigment into the wet film, removes the
+// mass the bristles picked up, and carves bristle grooves into wet paint.
+// Deterministic: splats are visited in cell order, never with atomics.
+
+@group(0) @binding(0) var<uniform> U: FrameUniforms;
+// snapshot of the region before this pass (window coordinates)
+@group(0) @binding(1) var paintR: texture_2d<f32>;
+@group(0) @binding(2) var heightR: texture_2d<f32>;
+@group(0) @binding(3) var physR: texture_2d<f32>;
+@group(0) @binding(4) var substrateTex: texture_2d<f32>;
+@group(0) @binding(5) var paintW: texture_storage_2d<rgba16float, write>;
+@group(0) @binding(6) var heightW: texture_storage_2d<r32float, write>;
+@group(0) @binding(7) var physW: texture_storage_2d<rgba16float, write>;
+@group(0) @binding(8) var<storage, read> geom: array<vec4f>;
+@group(0) @binding(9) var<storage, read> sout: array<vec4f>;
+@group(0) @binding(10) var<storage, read> cellStart: array<u32>;
+@group(0) @binding(11) var<storage, read> cellCount: array<u32>;
+@group(0) @binding(12) var<storage, read> cellItems: array<u32>;
+
+@compute @workgroup_size(8, 8, 1)
+fn main(@builtin(global_invocation_id) gid: vec3u) {
+  let lp = vec2i(gid.xy);
+  if (lp.x >= U.rect.z || lp.y >= U.rect.w) { return; }
+  let p = U.rect.xy + lp;
+  if (!in_canvas(p, U.canvas.xy)) { return; }
+
+  let cellSize = U.canvas.z;
+  let cellsPerRow = U.canvas.w;
+  let cell = u32((lp.y / cellSize) * cellsPerRow + (lp.x / cellSize));
+  let start = cellStart[cell];
+  let count = cellCount[cell];
+  if (count == 0u) { return; }
+
+  var paint = textureLoad(paintR, lp, 0);
+  var h = textureLoad(heightR, lp, 0).r;
+  var phys = textureLoad(physR, lp, 0);
+  let sub = textureLoad(substrateTex, p, 0);
+  let kCov = U.params2.x;
+  let grooveCap = U.params2.y;
+  let grooveK = U.params1.w;
+  let pc = vec2f(p) + 0.5;
+  var touched = false;
+
+  for (var k = start; k < start + count; k = k + 1u) {
+    let s = cellItems[k];
+    let g0 = geom[2u * s];
+    let d = pc - g0.xy;
+    let r = g0.z;
+    let t = dot(d, d) / (r * r);
+    if (t >= 1.0) { continue; }
+    touched = true;
+    let force = min(g0.w, 1.5);
+    let w = splat_kernel(t) / splat_norm(r);
+    let o0 = sout[2u * s];
+    let o1 = sout[2u * s + 1u];
+
+    // Paint the bristle lifted off the canvas.
+    let pick = o1.x * w;
+    if (pick > 0.0) {
+      h = max(0.0, h - pick);
+    }
+
+    // Deposit.
+    let dep = o0.w * w;
+    if (dep > 0.0) {
+      let hOld = h;
+      let wetOld = phys.x;
+      // Only the wet part of the existing film mixes with the incoming paint.
+      let mixDepth = hOld * wetOld * paint.a;
+      var pig = o0.rgb;
+      if (mixDepth > 1e-4) {
+        pig = pig_mix(paint.rgb, mixDepth, o0.rgb, dep);
+      }
+      let cov = 1.0 - (1.0 - paint.a) * exp(-dep / kCov);
+      paint = vec4f(pig, cov);
+      h = hOld + dep;
+      var wetNew = (wetOld * hOld + o1.y * dep) / max(h, 1e-4);
+      // The gesso drinks medium from the first thin layer.
+      if (hOld < 4.0) {
+        wetNew = wetNew * (1.0 - sub.g * 0.35);
+      }
+      phys = vec4f(wetNew, mix(0.92, 0.28, wetNew), mix(phys.z, 0.4, dep / max(h, 1e-4)), 0.0);
+    }
+
+    // Groove: the tip presses into wet paint and pushes it to the rim.
+    if (h > 0.5 && phys.x > 0.02) {
+      let g = grooveK * force * phys.x * min(h, grooveCap);
+      h = max(0.0, h - g * groove_kernel(t));
+    }
+  }
+
+  if (!touched) { return; }
+  textureStore(paintW, p, paint);
+  textureStore(heightW, p, vec4f(h, 0.0, 0.0, 0.0));
+  textureStore(physW, p, phys);
+}

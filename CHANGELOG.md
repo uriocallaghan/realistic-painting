@@ -1,0 +1,33 @@
+# Changelog
+
+All notable changes to Linseed are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
+
+## [0.1.0] — 2026-10-21
+
+First buildable, deployable version. Built and validated in a cloud container without a GPU; not yet observed on real hardware (see `docs/DEVICE-TESTING.md`).
+
+### Added
+
+- **Monorepo** with npm workspaces: `@linseed/schema`, `@linseed/engine`, `@linseed/app`, `@linseed/tools`; strict TypeScript, ESLint 9 (engine forbidden from importing React), Prettier, Vitest, Playwright; GitHub Actions CI; `netlify.toml`.
+- **Document schema** (`packages/schema`): versioned painting document with full stroke input history (pressure, tilt, azimuth, timing), brush load state, canvas spec (size, pixel pitch, substrate preset, seed), studio light, undo cursor, document time; zod validation and a migration chain.
+- **GPU backend boundary** (`packages/engine/src/gpu/Backend.ts`) with a WebGPU implementation: explicit bind layouts declared in TypeScript, command recorder, per-pass `timestamp-query` timings when available, readback, device-loss callback.
+- **Physical canvas state**: paint (rgba16float reflectance + coverage), height (r32float, µm), phys (wetness, viscosity, roughness, age), seeded procedural substrate (plain weave, gesso fill, absorbency; four presets), derived shade buffer (normals + ambient occlusion). Working-window snapshots instead of full-size ping-pong.
+- **Brush simulation**: CPU spring–damper bristle model (144 bristles, splay under pressure, tilt loading, drag while in contact, deterministic seeded layout) feeding a GPU pipeline — `bristle_load` (pickup / dirty brush / depletion, sequential per bristle), `deposit` (per-pixel deterministic gather over a cell grid; coverage, wet mixing, zero-integral groove kernel), `displace` (semi-Lagrangian wet paint push), `mixwet` (wetness-gated diffusion and levelling), `dry` (thickness-dependent drying).
+- **Pigment mixing** behind a `PigmentModel` interface: `km-lite` (single-constant Kubelka–Munk on RGB) and `rgb-lite` for A/B comparison; identical TypeScript and WGSL implementations; an 11-colour oil palette with tinting strengths.
+- **Studio renderer**: height-derived normals, horizon-based AO, GGX specular + Lambert, key light + fill + relief-occluded ambient, roughness that follows wetness, canvas microtexture, ACES tonemap; debug view modes (height, pigment, wetness, normals); 1:1 PNG export.
+- **Undo / redo** as exact GPU tile snapshots in an atlas with a slot budget.
+- **Persistence**: IndexedDB document store and deflated latest-tile snapshots; autosave after each stroke, on undo/redo and when the page is hidden; reopen the last painting on launch; painting list in the menu.
+- **PWA app**: installable manifest, Workbox service worker (`vite-plugin-pwa`), icon set, safe-area aware layout for iPad and iPhone; top bar (undo, redo, fit, export, menu), floating dock (size, load, pigments, clean brush, light), contextual inspector / bottom sheet, draggable studio-light dial, menu (new painting, finger painting toggle, Lab toggle, paintings, about), compatibility screen when WebGPU is absent.
+- **Input**: Apple Pencil first (pressure, tilt, azimuth / altitude, coalesced events), mouse, finger policy, two-finger pan / zoom / rotate, wheel zoom and shift-wheel rotate on desktop, keyboard shortcuts (⌘Z, ⇧⌘Z, F, [ ]).
+- **Physical Paint Lab** (`?lab=1` or menu): view modes, exposure, fps / CPU frame / GPU pass timings, memory and undo budget, scripted “Paint test stroke”, pixel probe, pigment model switch, pass toggles, material constants sliders.
+- **Tooling and tests**: `validate-shaders.mjs` (naga-wasm: all 12 shader variants validate and translate to MSL), 24 unit tests (schema, pigment maths, bristle layout/dynamics/transport, scheduler, rect/tile helpers, view transform), Playwright shell suite for three viewports, GPU spec and benchmark spec for local runs.
+- **Docs**: README, ADR, research journal, roadmap, device testing guide.
+
+### Known limitations
+
+- Not yet run on a real GPU or an iOS device; all visual and performance behaviour is unverified.
+- One brush (Hog Bristle Flat). Filbert, Palette Knife and Dry Brush are declared but marked `planned`.
+- Bristle contact is computed against a flat canvas; the painted relief does not push bristles yet.
+- No predicted-event ghost stroke; latency relies on the per-region simulation running inside the frame.
+- Minified (zoomed-out) rendering is single-tap bilinear and may alias.
+- A lost GPU device requires a reload (the painting is restored from IndexedDB).

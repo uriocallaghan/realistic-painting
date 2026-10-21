@@ -1,0 +1,17 @@
+{
+  "name": "@linseed/engine",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Linseed painting core: physical oil paint simulation on WebGPU. No React, no UI.",
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "default": "./src/index.ts"
+    }
+  },
+  "dependencies": {
+    "@linseed/schema": "*",
+    "idb": "^8.0.4"
+  }
+}

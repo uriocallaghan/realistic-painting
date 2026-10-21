@@ -1,0 +1,28 @@
+export { Engine, ENGINE_VERSION } from './Engine';
+export type { EngineOptions, EngineStats, StrokeStart } from './Engine';
+export { Persistence } from './doc/Persistence';
+export type { DocumentSummary, TilePlanes } from './doc/Persistence';
+export { WebGpuBackend } from './gpu/webgpu/WebGpuBackend';
+export type { GpuBackend, GpuCapabilities } from './gpu/Backend';
+export { PALETTE, pigmentById, pigmentHex } from './pigment/palette';
+export type { Pigment } from './pigment/palette';
+export {
+  kmLite,
+  rgbLite,
+  pigmentModels,
+  ksFromReflectance,
+  reflectanceFromKs,
+} from './pigment/PigmentModel';
+export type { PigmentModel, RGB } from './pigment/PigmentModel';
+export { BRUSHES, HOG_FLAT, FILBERT, PALETTE_KNIFE, DRY_BRUSH, brushById } from './brush/presets';
+export type { BrushPreset } from './brush/presets';
+export { BrushSimulator, makeLayout, stepLoad, SPLAT_FLOATS } from './brush/BristleModel';
+export type { Substep, BristleLayout, LoadState, CanvasSample } from './brush/BristleModel';
+export { StrokeScheduler } from './stroke/StrokeScheduler';
+export { DEFAULT_SIM_PARAMS } from './stroke/SimParams';
+export type { SimParams } from './stroke/SimParams';
+export { canvasToScreen, screenToCanvas, invertView, Renderer } from './render/Renderer';
+export type { ViewTransform, ViewMode } from './render/Renderer';
+export { SUBSTRATE_PRESETS } from './canvas/CanvasState';
+export type { Rect } from './canvas/Rect';
+export { composeShader } from './gpu/ShaderCatalog';

@@ -1,0 +1,70 @@
+# Research Journal
+
+A running log of what was investigated, what was decided and what remains unverified. Newest first.
+
+## 2026-10-21 — Foundation session (cloud, no GPU)
+
+### Benchmark: Rebelle 8 / 8 Pro
+
+Used as a feature benchmark only — no code or assets consulted or copied. What we set out to reproduce and where it landed:
+
+| Rebelle capability | Our equivalent | Status |
+| --- | --- | --- |
+| Bristle brushes (individual fibres) | CPU spring–damper bristles, per-bristle GPU paint state | built, unverified |
+| Impasto engine (physical thickness) | `height` r32float in µm, deposit/groove/displace passes | built, unverified |
+| Pigment mixing | `km-lite` single-constant Kubelka–Munk | built, unit tested |
+| RealShader + soft shadows | shade pass (normals + horizon AO) + GGX studio light | built, unverified |
+| Dirty brush | pickup into per-bristle pigment, mass-weighted | built, CPU-tested |
+| Paint & Mix (pressure / deposited paint changes behaviour) | deposit ∝ remaining load; wet-gated mixing | built, unverified |
+| Canvas texture affecting paint | seeded weave relief, absorbency, burial by thickness | built, unverified |
+
+### Literature consulted (from memory of the papers; citations to re-check)
+
+- Baxter, Wendt, Lin — *IMPaSTo: a realistic, interactive model for paint* (NPAR 2004): height-field paint, conservation, KM rendering. Our displacement pass is a one-step simplification of its advection.
+- Baxter & Lin — *A versatile interactive 3D brush model* (Pacific Graphics 2004): spring-based bristle dynamics; we use a 2D projection of the same idea.
+- Chu & Tai — *An efficient brush model for physically-based 3D painting* (2002): bristle clusters and contact.
+- Curtis, Anderson, Seims, Fleischer, Salesin — *Computer-generated watercolor* (SIGGRAPH 1997): Kubelka–Munk compositing in a painting system.
+- Kubelka–Munk theory and Duncan's law (K/S of a mixture is the concentration-weighted sum): the basis of `km-lite`.
+- Horizon-based ambient occlusion (Bavoil, Sainz, Dimitrov 2008) adapted to a height field.
+
+### Parameter choices (tuning data, not measurements)
+
+| Parameter | Value | Reasoning |
+| --- | --- | --- |
+| `pxPitchUm` | 150 µm | 2048 px ≈ 30 cm canvas; a hog hair (~150–200 µm) is about one pixel, so a bristle footprint of 0.75–1.85 px is physically sized |
+| bristles (Hog Flat) | 144 | enough rows across a 6 px-thick ferrule for overlapping streaks without exceeding the splat buffer at 96 substeps |
+| `capacity` | 1500 µm·px² | at `depositRate` 0.0075 per px at unit force, a loaded bristle has ~11 % left after 300 px: a stroke should visibly deplete |
+| `depositRate` | 0.0075 | see above; stacked rows give ≈80 µm films at full load (impasto-light) |
+| `pickupRate` | 0.32 | pickup from a 60 µm wet film is comparable to deposit, so a brush crossing wet paint gets dirty quickly |
+| `kCov` | 18 µm | a 18 µm film covers 63 %; thin scuffs let the weave show |
+| `grooveCap` | 60 µm | grooves cannot carve deeper than a typical stroke film |
+| `wetTau` | 150 s | real oils stay workable for hours/days; a studio setting so a session can show wet-into-wet and drying within minutes |
+| substrate relief | 22 / 40 / 65 / 5 µm | fine linen / medium linen / coarse cotton / smooth panel |
+| substep spacing | 0.75 px | below the smallest bristle radius so deposits are continuous |
+| substeps per batch / frame | 32 / 96 | a batch's bbox always fits the 1024² window; 96 covers ~72 px of travel per frame at 60 fps |
+| cell size | 16 px | ≥ 2 × max splat radius × 1.6 so a pixel only checks its own cell |
+
+### Explicitly NOT validated
+
+- **None of the visual output has been seen on a real GPU in this session.** The container's Chromium has no WebGPU adapter (checked with default Playwright launch and with `--enable-unsafe-webgpu --use-angle=swiftshader --use-vulkan=swiftshader --enable-features=Vulkan`, both headless modes). Shaders are only known to be *valid* (naga) and *portable* (MSL translation succeeds).
+- No fps, latency or memory numbers exist. The targets in the roadmap are targets.
+- The groove kernel, the single-layer colour approximation and the displacement gain were chosen analytically; they may need retuning after the first look.
+- iOS Safari specifics (rgba16float storage writes, workgroup limits, memory pressure, `timestamp-query` absence) are handled defensively but not exercised.
+
+### Bugs the CPU-reference tests caught today
+
+Evidence that "the CPU model is the spec" pays for itself before any GPU is involved:
+
+1. `invertView` had the rotation transposed (`b`/`c` signs swapped) — every pen sample would have landed in the wrong place at any rotation. Caught by the round-trip test.
+2. `StrokeScheduler` emitted the first sample twice (initial substep + `d = 0` in the first segment). Caught by the fixed-spacing count test.
+3. `BrushSimulator` produced contacts at zero pressure because positive length jitter made bristles "longer than the canvas distance". Fixed by measuring contact from the longest bristle and requiring `p > 0`. Caught by the lifted-brush test.
+
+### Open questions / next experiments
+
+- **Height-aware contact**: feed a low-resolution height readback (or run contact on the GPU) so thick paint lifts the ferrule and side bristles catch ridges.
+- **Predicted events**: draw a ghost ribbon from `getPredictedEvents` that never enters the document; measure perceived latency on iPad.
+- **Two-plane K/S**: per-pigment absorption and scattering (and a thickness term) once we have reference swatches; `PigmentModel` is ready for it.
+- **OPFS** for tile blobs on large documents; measure IndexedDB write latency on iOS first.
+- **Adaptive quality**: drop substep density and bristle count when the frame budget is exceeded; never touch document resolution.
+- **A/B the deposit colour model**: single-layer colour vs. a thin "top layer" plane — compare on a dry-brush stroke over dry paint.
+- **Determinism across devices**: replay the scripted stroke on two GPUs and measure the height/paint difference.

@@ -1,0 +1,45 @@
+{
+  "name": "linseed",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Linseed — a physical oil painting simulator for iPhone and iPad (PWA, WebGPU)",
+  "type": "module",
+  "workspaces": [
+    "packages/*"
+  ],
+  "engines": {
+    "node": ">=20.19"
+  },
+  "scripts": {
+    "dev": "npm run dev -w @linseed/app",
+    "build": "npm run build -w @linseed/app",
+    "preview": "npm run preview -w @linseed/app",
+    "typecheck": "tsc -p packages/schema && tsc -p packages/engine && tsc -p packages/app && tsc -p tests && tsc -p .",
+    "lint": "eslint .",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:e2e": "playwright test",
+    "test:gpu": "LINSEED_GPU=1 playwright test --project=gpu-chrome",
+    "bench": "LINSEED_GPU=1 playwright test --project=gpu-chrome tests/e2e/bench.spec.ts",
+    "validate:shaders": "node packages/tools/validate-shaders.mjs",
+    "icons": "node packages/tools/make-icons.mjs",
+    "check": "npm run typecheck && npm run lint && npm run validate:shaders && npm run test && npm run build"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.39.0",
+    "@playwright/test": "1.56.1",
+    "@types/node": "^22.20.0",
+    "@webgpu/types": "^0.1.74",
+    "eslint": "^9.39.0",
+    "eslint-plugin-react-hooks": "^7.0.0",
+    "globals": "^16.0.0",
+    "naga-wasm": "^30.2.0",
+    "prettier": "^3.9.0",
+    "sharp": "^0.35.0",
+    "typescript": "^5.9.3",
+    "typescript-eslint": "^8.72.0",
+    "vitest": "^3.2.7"
+  }
+}
