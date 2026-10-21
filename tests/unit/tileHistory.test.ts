@@ -33,6 +33,7 @@ function fakeBackend(): GpuBackend & { copies: string[] } {
       adapter: { vendor: '', architecture: '', description: '', isFallback: false },
     },
     surfaceFormat: 'bgra8unorm',
+    diagnostics: { events: [], errorCount: 0 },
     createTexture: (d) => tex(d.label, d.width, d.height),
     createBuffer: () => ({ label: '', size: 0, destroy() {} }),
     createSampler: () => ({ label: '' }),

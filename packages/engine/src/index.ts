@@ -3,7 +3,7 @@ export type { EngineOptions, EngineStats, StrokeStart } from './Engine';
 export { Persistence, StorageFullError } from './doc/Persistence';
 export type { DocumentSummary, TilePlanes } from './doc/Persistence';
 export { WebGpuBackend } from './gpu/webgpu/WebGpuBackend';
-export type { GpuBackend, GpuCapabilities } from './gpu/Backend';
+export type { GpuBackend, GpuCapabilities, GpuDiagnostics, DiagnosticEvent } from './gpu/Backend';
 export { PALETTE, pigmentById, pigmentHex } from './pigment/palette';
 export type { Pigment } from './pigment/palette';
 export {
@@ -30,6 +30,9 @@ export { StrokeScheduler } from './stroke/StrokeScheduler';
 export { DEFAULT_SIM_PARAMS } from './stroke/SimParams';
 export type { SimParams } from './stroke/SimParams';
 export { canvasToScreen, screenToCanvas, invertView, Renderer } from './render/Renderer';
+export { lightDirection } from './render/light';
+export { kmLiteMath, rgbLiteMath } from './pigment/PigmentMath';
+export type { PigmentMath } from './pigment/PigmentMath';
 export type { ViewTransform, ViewMode } from './render/Renderer';
 export { SUBSTRATE_PRESETS } from './canvas/CanvasState';
 export type { Rect } from './canvas/Rect';

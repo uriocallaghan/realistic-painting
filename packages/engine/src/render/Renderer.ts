@@ -15,6 +15,7 @@ import type {
   TextureFormat,
 } from '../gpu/Backend';
 import { composeShader } from '../gpu/ShaderCatalog';
+import { lightDirection } from './light';
 import type { CanvasState } from '../canvas/CanvasState';
 
 export type ViewMode = 'rendered' | 'height' | 'pigment' | 'wetness' | 'normals';
@@ -150,9 +151,7 @@ export class Renderer {
 
   /** Light direction in canvas space (the lamp is fixed to the studio, so it counter-rotates with the view). */
   static lightDirection(light: StudioLight, viewRotation: number): [number, number, number] {
-    const az = light.azimuth - viewRotation;
-    const ce = Math.cos(light.elevation);
-    return [Math.cos(az) * ce, -Math.sin(az) * ce, Math.sin(light.elevation)];
+    return lightDirection(light, viewRotation);
   }
 
   render(rec: CommandRecorder, o: RenderOptions): void {
@@ -182,6 +181,32 @@ export class Renderer {
     );
   }
 
+  /** Read an rgba8unorm texture back as tightly packed RGBA bytes. */
+  static async readTexture(
+    backend: GpuBackend,
+    tex: GpuTexture,
+  ): Promise<{ width: number; height: number; data: Uint8ClampedArray }> {
+    const w = tex.width;
+    const h = tex.height;
+    const bytesPerRow = Math.ceil((w * 4) / 256) * 256;
+    const staging = backend.createBuffer({
+      label: 'readback-staging',
+      size: bytesPerRow * h,
+      usage: { mapRead: true, copyDst: true },
+    });
+    const rec = backend.beginCommands('readback');
+    rec.copyTextureToBuffer(tex, 0, 0, w, h, staging, 0, bytesPerRow);
+    await rec.submit();
+    const buf = await backend.readBuffer(staging, bytesPerRow * h);
+    const out = new Uint8ClampedArray(w * h * 4);
+    const src = new Uint8Array(buf);
+    for (let y = 0; y < h; y++)
+      out.set(src.subarray(y * bytesPerRow, y * bytesPerRow + w * 4), y * w * 4);
+    staging.destroy();
+    // bgra surfaces are never read here; frame textures are rgba8unorm.
+    return { width: w, height: h, data: out };
+  }
+
   /** Render the document 1:1 into an offscreen texture and read it back as RGBA8. */
   async renderToPixels(
     light: StudioLight,
@@ -196,12 +221,6 @@ export class Renderer {
       format: 'rgba8unorm',
       usage: { renderTarget: true, copySrc: true },
     });
-    const bytesPerRow = Math.ceil((w * 4) / 256) * 256;
-    const staging = this.backend.createBuffer({
-      label: 'export-staging',
-      size: bytesPerRow * h,
-      usage: { mapRead: true, copyDst: true },
-    });
     const rec = this.backend.beginCommands('export');
     this.render(rec, {
       target: { kind: 'texture', texture: tex },
@@ -214,16 +233,10 @@ export class Renderer {
       exposure,
       background: [0, 0, 0],
     });
-    rec.copyTextureToBuffer(tex, 0, 0, w, h, staging, 0, bytesPerRow);
     await rec.submit();
-    const buf = await this.backend.readBuffer(staging, bytesPerRow * h);
-    const out = new Uint8ClampedArray(w * h * 4);
-    const src = new Uint8Array(buf);
-    for (let y = 0; y < h; y++)
-      out.set(src.subarray(y * bytesPerRow, y * bytesPerRow + w * 4), y * w * 4);
-    staging.destroy();
+    const px = await Renderer.readTexture(this.backend, tex);
     tex.destroy();
-    return { width: w, height: h, data: out };
+    return px;
   }
 
   destroy(): void {

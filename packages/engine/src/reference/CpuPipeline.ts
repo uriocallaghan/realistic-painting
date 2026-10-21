@@ -19,12 +19,12 @@ import {
   type Substep,
 } from '../brush/BristleModel';
 import { brushCapacity, TIP_FRACTION, type BrushPreset } from '../brush/presets';
-import { kmLite, type PigmentModel, type RGB } from '../pigment/PigmentModel';
+import { kmLiteMath, type PigmentMath, type RGB } from '../pigment/PigmentMath';
 import { StrokeScheduler } from '../stroke/StrokeScheduler';
 import { DEFAULT_SIM_PARAMS, type SimParams } from '../stroke/SimParams';
 import { SUBSTRATE_PRESETS } from '../canvas/CanvasState';
-import { Renderer } from '../render/Renderer';
-import { MAX_SUBSTEPS_PER_BATCH } from '../stroke/Pipeline';
+import { lightDirection } from '../render/light';
+import { MAX_SUBSTEPS_PER_BATCH } from '../stroke/constants';
 import type { CanvasSpec } from '@linseed/schema';
 
 const TAU = Math.PI * 2;
@@ -71,7 +71,7 @@ export interface CpuOptions {
   substratePreset?: CanvasSpec['substratePreset'];
   seed?: number;
   params?: Partial<SimParams>;
-  pigment?: PigmentModel;
+  pigment?: PigmentMath;
 }
 
 export interface StrokeSpec {
@@ -87,7 +87,7 @@ export class CpuPipeline {
   readonly h: number;
   readonly pxPitch: number;
   readonly params: SimParams;
-  readonly pigment: PigmentModel;
+  readonly pigment: PigmentMath;
   readonly spec: CanvasSpec;
   /** rgb reflectance + coverage */
   readonly paint: Float32Array;
@@ -119,7 +119,7 @@ export class CpuPipeline {
       ...o.params,
       passes: { ...DEFAULT_SIM_PARAMS.passes, ...o.params?.passes },
     };
-    this.pigment = o.pigment ?? kmLite;
+    this.pigment = o.pigment ?? kmLiteMath;
     this.spec = {
       width: this.w,
       height: this.h,
@@ -635,9 +635,9 @@ export class CpuPipeline {
   ): Uint8Array {
     this.computeShade();
     const out = new Uint8Array(this.w * this.h * 3);
-    const [lx, ly, lz] = Renderer.lightDirection(light, 0);
+    const [lx, ly, lz] = lightDirection(light, 0);
     const i0 = light.intensity * 1.7;
-    const [fx, fy, fz] = Renderer.lightDirection(
+    const [fx, fy, fz] = lightDirection(
       { azimuth: light.azimuth + Math.PI * 0.85, elevation: Math.PI * 0.4, intensity: 1 },
       0,
     );

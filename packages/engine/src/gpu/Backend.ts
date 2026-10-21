@@ -165,10 +165,22 @@ export interface GpuCapabilities {
   adapter: { vendor: string; architecture: string; description: string; isFallback: boolean };
 }
 
+export interface DiagnosticEvent {
+  time: number;
+  kind: 'info' | 'shader-warning' | 'shader-error' | 'error' | 'lost';
+  message: string;
+}
+
+export interface GpuDiagnostics {
+  readonly events: readonly DiagnosticEvent[];
+  readonly errorCount: number;
+}
+
 export interface GpuBackend {
   readonly kind: 'webgpu';
   readonly caps: GpuCapabilities;
   readonly surfaceFormat: TextureFormat;
+  readonly diagnostics: GpuDiagnostics;
 
   createTexture(desc: TextureDesc): GpuTexture;
   createBuffer(desc: BufferDesc): GpuBuffer;

@@ -24,9 +24,8 @@ import { brushCapacity, type BrushPreset } from '../brush/presets';
 import { SPLAT_FLOATS } from '../brush/BristleModel';
 import type { SimParams } from './SimParams';
 
-export const MAX_BRISTLES = 256;
-export const MAX_SUBSTEPS_PER_BATCH = 32;
-export const MAX_SPLATS = MAX_BRISTLES * MAX_SUBSTEPS_PER_BATCH;
+import { MAX_BRISTLES, MAX_SPLATS, MAX_SUBSTEPS_PER_BATCH } from './constants';
+export { MAX_BRISTLES, MAX_SPLATS, MAX_SUBSTEPS_PER_BATCH };
 const CELL_SIZE = 16;
 const MAX_CELLS = (1024 / CELL_SIZE) * (1024 / CELL_SIZE);
 const MAX_CELL_ITEMS = MAX_SPLATS * 4;

@@ -4,6 +4,7 @@ import { DEFAULT_SIM_PARAMS } from '@linseed/engine';
 import { screenToCanvas } from '@linseed/engine';
 import type { BrushState } from '../ui/Studio';
 import { makeScenes, makeTestStroke } from './testStroke';
+import { playScene, sceneById } from './scenes';
 import { Icons } from '../ui/icons';
 
 const MODES: ViewMode[] = ['rendered', 'height', 'pigment', 'wetness', 'normals'];
@@ -74,39 +75,12 @@ export function Lab(p: {
   const setPass = (k: keyof SimParams['passes'], v: boolean) =>
     setParams({ passes: { ...params.passes, [k]: v } });
 
-  const feed = (
-    samples: ReturnType<typeof makeTestStroke>,
-    brushId: string,
-    size: number,
-    load: (typeof p.brush)['load'],
-  ) =>
-    new Promise<void>((resolve) => {
-      engine.beginStroke({ brushId, size, load }, samples[0]!);
-      const t0 = performance.now();
-      let i = 1;
-      const tick = () => {
-        const now = performance.now() - t0;
-        const batch: typeof samples = [];
-        while (i < samples.length && samples[i]!.t <= now) batch.push(samples[i++]!);
-        if (batch.length) engine.extendStroke(batch);
-        if (i < samples.length) requestAnimationFrame(tick);
-        else {
-          engine.endStroke();
-          resolve();
-        }
-      };
-      requestAnimationFrame(tick);
-    });
-
   const runScene = async (id: string) => {
     if (running) return;
-    const scene = makeScenes(engine.canvasWidth, engine.canvasHeight).find((s) => s.id === id);
+    const scene = sceneById(engine, id);
     if (!scene) return;
     setRunning(true);
-    for (const st of scene.strokes) {
-      if (st.dryBefore) engine.advanceTime(st.dryBefore);
-      await feed(st.samples, p.brush.brushId, st.size, st.load);
-    }
+    await playScene(engine, scene, p.brush.brushId);
     setRunning(false);
   };
 

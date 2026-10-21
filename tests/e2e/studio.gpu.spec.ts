@@ -1,54 +1,226 @@
 import { expect, test } from '@playwright/test';
+import {
+  diagnostics,
+  diffPixels,
+  exportPixels,
+  openStudio,
+  paint,
+  pointerStroke,
+  readFrame,
+  strokes,
+} from './harness';
+import { CpuPipeline } from '../../packages/engine/src/reference/CpuPipeline';
+import { brushById } from '../../packages/engine/src/brush/presets';
+import type { StrokeSample } from '@linseed/schema';
 
 /**
- * Real-GPU tests. Run on a machine with WebGPU:  npm run test:gpu
- * They paint the scripted test stroke and check the physical state changed in
- * a plausible way (height accumulated, coverage, wetness) and that the UI
- * round-trips undo/redo.
+ * Real-engine tests: WebGPU (SwiftShader in CI, a real GPU locally) renders into an
+ * offscreen texture; frames are read back and compared. No shader may fail to
+ * compile and no validation error may be raised at any point.
  */
-test.beforeEach(async ({ page }) => {
-  await page.goto('/?lab=1');
-  await expect(page.getByTestId('dock')).toBeVisible({ timeout: 30_000 });
-});
 
-test('paints a physical stroke: paint accumulates height, undo removes it, redo restores it', async ({
-  page,
-}) => {
-  await expect(page.getByTestId('lab')).toBeVisible();
-  await page.getByTestId('test-stroke').click();
-  await expect(page.getByTestId('test-stroke')).toHaveText(/Paint test stroke/, {
-    timeout: 20_000,
-  });
-  await expect(page.getByTestId('topbar')).toContainText('1 stroke');
-
-  // Probe the middle of the stroke path.
-  const canvas = page.locator('canvas.surface');
-  const box = (await canvas.boundingBox())!;
-  // Alt+click navigates instead of painting and emits a probe tap.
-  await page.keyboard.down('Alt');
-  await page.mouse.click(box.x + box.width * 0.5, box.y + box.height * 0.5);
-  await page.keyboard.up('Alt');
-  await expect(page.getByTestId('probe')).toContainText(/h \d/);
-  const probe = await page.getByTestId('probe').textContent();
-  const height = parseFloat(/h ([\d.]+) µm/.exec(probe ?? '')?.[1] ?? '0');
-  expect(height).toBeGreaterThan(5);
-
-  await page.getByTestId('undo').click();
-  await expect(page.getByTestId('topbar')).toContainText('0 strokes');
-  await page.getByTestId('redo').click();
-  await expect(page.getByTestId('topbar')).toContainText('1 stroke');
-});
-
-test('the view modes render without errors', async ({ page }) => {
-  const errors: string[] = [];
-  page.on('pageerror', (e) => errors.push(e.message));
-  page.on('console', (m) => {
-    if (m.type() === 'error') errors.push(m.text());
-  });
-  for (const mode of ['height', 'pigment', 'wetness', 'normals', 'rendered']) {
-    await page.getByRole('tab', { name: mode, exact: true }).click();
-    await page.waitForTimeout(150);
+function sCurve(w: number, h: number, pMax = 0.85, n = 220): StrokeSample[] {
+  const x0 = w * 0.1;
+  const x1 = w * 0.9;
+  const out: StrokeSample[] = [];
+  for (let i = 0; i < n; i++) {
+    const u = i / (n - 1);
+    const p = 0.2 + (pMax - 0.2) * Math.sin(Math.min(1, u * 1.25) * Math.PI) ** 0.6;
+    out.push({
+      t: (u * (x1 - x0) * 1000) / 350,
+      x: x0 + (x1 - x0) * u,
+      y: h * 0.5 + h * 0.15 * Math.sin(u * Math.PI * 2),
+      p: Math.min(1, p),
+      tiltX: 15,
+      tiltY: 8,
+      azimuth: NaN,
+    });
   }
-  expect(errors).toEqual([]);
-  await expect(page).toHaveScreenshot('studio-empty.png', { maxDiffPixelRatio: 0.02 });
+  return out;
+}
+
+test('boots on WebGPU with every shader compiling and no validation errors', async ({ page }) => {
+  await openStudio(page);
+  const d = await diagnostics(page);
+  const errors = d.events.filter((e) => e.kind !== 'info' && e.kind !== 'shader-warning');
+  expect(errors, JSON.stringify(errors, null, 2)).toEqual([]);
+  expect(d.events.some((e) => e.kind === 'info' && /adapter/.test(e.message))).toBe(true);
+});
+
+test('a mouse drag paints, undo removes it, redo restores it', async ({ page }) => {
+  await openStudio(page);
+  const before = await readFrame(page);
+  await page.mouse.move(520, 300);
+  await page.mouse.down();
+  for (let i = 1; i <= 50; i++) {
+    await page.mouse.move(520 + i * 9, 300 + Math.sin(i / 7) * 50);
+    await page.waitForTimeout(10);
+  }
+  await page.mouse.up();
+  await page.waitForTimeout(800);
+  const after = await readFrame(page);
+  expect(await strokes(page)).toBe(1);
+  expect(diffPixels(before, after)).toBeGreaterThan(800);
+  await page.getByTestId('undo').click();
+  await page.waitForTimeout(800);
+  const undone = await readFrame(page);
+  expect(diffPixels(before, undone)).toBeLessThan(50);
+  await page.getByTestId('redo').click();
+  await page.waitForTimeout(800);
+  const redone = await readFrame(page);
+  expect(diffPixels(after, redone)).toBeLessThan(50);
+  expect((await diagnostics(page)).errorCount).toBe(0);
+});
+
+test('touch, pen and pencil pressure all paint; two fingers navigate instead', async ({ page }) => {
+  await openStudio(page);
+  const base = await readFrame(page);
+  await pointerStroke(page, { type: 'touch', from: [520, 250], to: [980, 250] });
+  expect(await strokes(page)).toBe(1);
+  const t1 = await readFrame(page);
+  expect(diffPixels(base, t1)).toBeGreaterThan(500);
+
+  await pointerStroke(page, {
+    type: 'pen',
+    from: [520, 400],
+    to: [980, 400],
+    pressure: 0.25,
+    tiltX: 20,
+    tiltY: 5,
+  });
+  const light = await readFrame(page);
+  const lightPx = diffPixels(t1, light);
+  await pointerStroke(page, {
+    type: 'pen',
+    from: [520, 520],
+    to: [980, 520],
+    pressure: 0.95,
+    tiltX: 20,
+    tiltY: 5,
+  });
+  const heavy = await readFrame(page);
+  const heavyPx = diffPixels(light, heavy);
+  expect(await strokes(page)).toBe(3);
+  expect(lightPx).toBeGreaterThan(100);
+  expect(heavyPx).toBeGreaterThan(lightPx * 1.3);
+
+  // pointercancel still records what was painted so far
+  await pointerStroke(page, {
+    type: 'pen',
+    from: [520, 640],
+    to: [900, 640],
+    pressure: 0.7,
+    cancel: true,
+  });
+  expect(await strokes(page)).toBe(4);
+
+  // two fingers: a gesture, no paint, the view moves
+  const viewBefore = await page.evaluate(() =>
+    JSON.stringify(
+      (window as unknown as { __linseed: { engine: { view: unknown } } }).__linseed.engine.view,
+    ),
+  );
+  await page.evaluate(async () => {
+    const el = document.querySelector('canvas.surface')!;
+    const ev = (type: string, id: number, x: number, y: number) =>
+      el.dispatchEvent(
+        new PointerEvent(type, {
+          pointerId: id,
+          pointerType: 'touch',
+          isPrimary: id === 20,
+          bubbles: true,
+          cancelable: true,
+          clientX: x,
+          clientY: y,
+          pressure: 0.5,
+          buttons: 1,
+        }),
+      );
+    ev('pointerdown', 20, 600, 400);
+    ev('pointerdown', 21, 700, 400);
+    for (let i = 1; i <= 20; i++) {
+      ev('pointermove', 20, 600 + i * 4, 400 + i * 3);
+      ev('pointermove', 21, 700 + i * 6, 400 + i * 3);
+      await new Promise((r) => setTimeout(r, 8));
+    }
+    ev('pointerup', 20, 680, 460);
+    ev('pointerup', 21, 820, 460);
+  });
+  await page.waitForTimeout(400);
+  const viewAfter = await page.evaluate(() =>
+    JSON.stringify(
+      (window as unknown as { __linseed: { engine: { view: unknown } } }).__linseed.engine.view,
+    ),
+  );
+  expect(viewAfter).not.toBe(viewBefore);
+  expect(await strokes(page)).toBe(4);
+  expect((await diagnostics(page)).errorCount).toBe(0);
+});
+
+test('GPU and CPU twin agree on the milestone stroke', async ({ page }) => {
+  await openStudio(page);
+  const W = 640;
+  const H = 320;
+  await page.evaluate(
+    async ({ W, H }) => {
+      const w = window as unknown as {
+        __linseed: { engine: { newDocument(spec: unknown, title: string): Promise<void> } };
+      };
+      await w.__linseed.engine.newDocument(
+        { width: W, height: H, substratePreset: 'linen-medium', substrateSeed: 7 },
+        'parity',
+      );
+    },
+    { W, H },
+  );
+  await page.waitForTimeout(500);
+  const samples = sCurve(W, H);
+  const load = {
+    primary: 'cadmium-yellow',
+    secondary: 'ultramarine-blue',
+    ratio: 0.45,
+    amount: 0.85,
+    wetness: 0.9,
+  };
+  await paint(page, samples, { brushId: 'hog-flat', size: 34, load });
+  await page.waitForTimeout(500);
+  const gpu = await exportPixels(page);
+  expect(gpu.width).toBe(W);
+
+  const cpu = new CpuPipeline({ width: W, height: H, seed: 7 });
+  cpu.stroke({
+    preset: brushById('hog-flat'),
+    size: 34,
+    load,
+    samples,
+    seed: await page.evaluate(
+      () =>
+        (window as unknown as { __linseed: { engine: { doc: { strokes: { seed: number }[] } } } })
+          .__linseed.engine.doc.strokes[0]!.seed,
+    ),
+  });
+  const ref = cpu.render(
+    { azimuth: Math.PI * 0.75, elevation: Math.PI * 0.28, intensity: 1 },
+    'rendered',
+    1,
+  );
+
+  let sum = 0;
+  let painted = 0;
+  let paintedRef = 0;
+  for (let q = 0; q < W * H; q++) {
+    const dr = Math.abs(gpu.data[q * 4]! - ref[q * 3]!);
+    const dg = Math.abs(gpu.data[q * 4 + 1]! - ref[q * 3 + 1]!);
+    const db = Math.abs(gpu.data[q * 4 + 2]! - ref[q * 3 + 2]!);
+    sum += (dr + dg + db) / 3;
+    if (gpu.data[q * 4 + 1]! < 200) painted++;
+    if (ref[q * 3 + 1]! < 200) paintedRef++;
+  }
+  const meanDiff = sum / (W * H) / 255;
+  console.log(
+    `parity: mean |Δ| = ${(meanDiff * 100).toFixed(2)} %, painted px gpu ${painted} / cpu ${paintedRef}`,
+  );
+  expect(painted).toBeGreaterThan(2000);
+  expect(Math.abs(painted - paintedRef) / paintedRef).toBeLessThan(0.25);
+  expect(meanDiff).toBeLessThan(0.06);
 });

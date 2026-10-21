@@ -23,7 +23,7 @@ import {
   TIP_OVERFILL,
   type BrushPreset,
 } from './presets';
-import type { PigmentModel, RGB } from '../pigment/PigmentModel';
+import type { PigmentMath as PigmentModel, RGB } from '../pigment/PigmentMath';
 import { pigmentById } from '../pigment/palette';
 import { clamp, mulberry32 } from '../util/random';
 

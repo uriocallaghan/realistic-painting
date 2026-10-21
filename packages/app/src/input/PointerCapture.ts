@@ -157,7 +157,11 @@ export class PointerCapture {
       }
     }
     if (this.painting !== null) return;
-    this.el.setPointerCapture?.(e.pointerId);
+    try {
+      this.el.setPointerCapture?.(e.pointerId);
+    } catch {
+      // Synthetic or already-released pointers cannot be captured; painting still works.
+    }
     if (this.shouldPaint(e)) {
       this.painting = e.pointerId;
       this.strokeStart = e.timeStamp;

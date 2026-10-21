@@ -1,4 +1,6 @@
 import type {
+  DiagnosticEvent,
+  GpuDiagnostics,
   BindGroup,
   BindResource,
   BindingDesc,
@@ -79,9 +81,20 @@ export interface WebGpuBackendOptions {
   powerPreference?: GPUPowerPreference;
 }
 
+class DiagnosticsLog implements GpuDiagnostics {
+  readonly events: DiagnosticEvent[] = [];
+  errorCount = 0;
+  push(kind: DiagnosticEvent['kind'], message: string): void {
+    if (this.events.length >= 200) this.events.shift();
+    this.events.push({ time: Date.now(), kind, message });
+    if (kind === 'error' || kind === 'shader-error' || kind === 'lost') this.errorCount++;
+  }
+}
+
 export class WebGpuBackend implements GpuBackend {
   readonly kind = 'webgpu' as const;
   readonly surfaceFormat: TextureFormat;
+  readonly diagnostics = new DiagnosticsLog();
   private lostCallbacks: Array<(reason: string) => void> = [];
   private querySet: GPUQuerySet | null = null;
   private resolveBuffer: GPUBuffer | null = null;
@@ -96,8 +109,18 @@ export class WebGpuBackend implements GpuBackend {
   ) {
     this.surfaceFormat = preferredFormat === 'bgra8unorm' ? 'bgra8unorm' : 'rgba8unorm';
     device.lost.then((info) => {
+      this.diagnostics.push('lost', `${info.reason}: ${info.message}`);
       for (const cb of this.lostCallbacks) cb(`${info.reason}: ${info.message}`);
     });
+    device.addEventListener('uncapturederror', (ev) => {
+      const msg = (ev as GPUUncapturedErrorEvent).error.message;
+      this.diagnostics.push('error', msg);
+      console.error('[linseed/webgpu]', msg);
+    });
+    this.diagnostics.push(
+      'info',
+      `adapter ${caps.adapter.vendor} ${caps.adapter.architecture} ${caps.adapter.description}; features: ${[...device.features].join(', ') || 'none'}; maxTexture2D ${caps.limits.maxTextureDimension2D}; surface ${preferredFormat}`,
+    );
     if (caps.timestampQuery) {
       this.querySet = device.createQuerySet({
         label: 'pass-timestamps',
@@ -138,9 +161,6 @@ export class WebGpuBackend implements GpuBackend {
     const device = await adapter.requestDevice({
       label: 'linseed',
       requiredFeatures: features,
-    });
-    device.addEventListener('uncapturederror', (ev) => {
-      console.error('[linseed/webgpu]', (ev as GPUUncapturedErrorEvent).error.message);
     });
     const context = opts.canvas.getContext('webgpu') as GPUCanvasContext | null;
     if (!context) throw new Error('Could not create a WebGPU canvas context.');
@@ -288,8 +308,26 @@ export class WebGpuBackend implements GpuBackend {
     return this.device.createBindGroupLayout({ label, entries });
   }
 
+  private shaderModule(label: string, code: string): GPUShaderModule {
+    const module = this.device.createShaderModule({ label, code });
+    module
+      .getCompilationInfo()
+      .then((info) => {
+        for (const m of info.messages) {
+          if (m.type === 'info') continue;
+          this.diagnostics.push(
+            m.type === 'error' ? 'shader-error' : 'shader-warning',
+            `${label}:${m.lineNum}:${m.linePos} ${m.message}`,
+          );
+          if (m.type === 'error') console.error('[linseed/wgsl]', label, m.lineNum, m.message);
+        }
+      })
+      .catch(() => undefined);
+    return module;
+  }
+
   createComputePipeline(desc: ComputePipelineDesc): ComputePipeline {
-    const module = this.device.createShaderModule({ label: desc.label, code: desc.code });
+    const module = this.shaderModule(desc.label, desc.code);
     const layout = this.makeLayout(desc.label + '/layout', desc.bindings, GPUShaderStage.COMPUTE);
     const native = this.device.createComputePipeline({
       label: desc.label,
@@ -300,7 +338,7 @@ export class WebGpuBackend implements GpuBackend {
   }
 
   createRenderPipeline(desc: RenderPipelineDesc): RenderPipeline {
-    const module = this.device.createShaderModule({ label: desc.label, code: desc.code });
+    const module = this.shaderModule(desc.label, desc.code);
     const layout = this.makeLayout(
       desc.label + '/layout',
       desc.bindings,

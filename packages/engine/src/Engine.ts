@@ -14,7 +14,13 @@ import type {
   StudioLight,
 } from '@linseed/schema';
 import { TILE_SIZE, createEmptyDocument, cryptoId } from '@linseed/schema';
-import type { GpuBackend, GpuCapabilities } from './gpu/Backend';
+import type {
+  GpuBackend,
+  GpuCapabilities,
+  GpuTexture,
+  RenderTarget,
+  TextureFormat,
+} from './gpu/Backend';
 import { WebGpuBackend } from './gpu/webgpu/WebGpuBackend';
 import { CanvasState } from './canvas/CanvasState';
 import type { Rect } from './canvas/Rect';
@@ -51,6 +57,8 @@ export interface EngineOptions {
   params?: Partial<SimParams>;
   /** Initial document; a new one is created when omitted. */
   document?: PaintingDocument;
+  /** Render into an offscreen texture instead of the canvas swapchain (headless tests). */
+  offscreen?: boolean;
 }
 
 export interface EngineStats {
@@ -112,6 +120,8 @@ export class Engine {
   private stepDsScratch = new Float32Array(MAX_SUBSTEPS_PER_BATCH);
   private surfaceW = 1;
   private surfaceH = 1;
+  private readonly offscreen: boolean;
+  private frameTex: GpuTexture | null = null;
   private lastNow = 0;
   private frameTimes: number[] = [];
   private listeners = new Map<string, Set<Listener>>();
@@ -128,7 +138,9 @@ export class Engine {
     private readonly historyBudget: number,
     pigment: PigmentModel,
     params: SimParams,
+    offscreen = false,
   ) {
+    this.offscreen = offscreen;
     this.backend = backend;
     this.caps = backend.caps;
     this.doc = doc;
@@ -178,6 +190,7 @@ export class Engine {
       opts.historyBudgetTiles ?? 1024,
       pigment,
       params,
+      opts.offscreen ?? false,
     );
     engine.pipeline.generateSubstrate();
     engine.pipeline.shadeAll();
@@ -226,7 +239,8 @@ export class Engine {
       this.history = new TileHistory(backend, this.canvasState, this.historyBudget);
       this.lostReason = null;
       this.lastNow = 0;
-      backend.configureSurface(this.surfaceW, this.surfaceH);
+      this.frameTex = null;
+      if (!this.offscreen) backend.configureSurface(this.surfaceW, this.surfaceH);
       const tiles = this.persistence ? await this.persistence.loadTiles(this.doc.id) : [];
       await this.installDocument(this.doc, tiles);
       this.emit('recovered');
@@ -324,8 +338,39 @@ export class Engine {
   resizeSurface(width: number, height: number): void {
     this.surfaceW = Math.max(1, width);
     this.surfaceH = Math.max(1, height);
-    this.backend.configureSurface(this.surfaceW, this.surfaceH);
+    if (this.offscreen) {
+      this.frameTex?.destroy();
+      this.frameTex = null;
+    } else {
+      this.backend.configureSurface(this.surfaceW, this.surfaceH);
+    }
     this.dirty = true;
+  }
+
+  private frameTarget(): { target: RenderTarget; format: TextureFormat } {
+    if (!this.offscreen) return { target: { kind: 'surface' }, format: this.backend.surfaceFormat };
+    if (!this.frameTex) {
+      this.frameTex = this.backend.createTexture({
+        label: 'frame',
+        width: this.surfaceW,
+        height: this.surfaceH,
+        format: 'rgba8unorm',
+        usage: { renderTarget: true, copySrc: true },
+      });
+    }
+    return { target: { kind: 'texture', texture: this.frameTex }, format: 'rgba8unorm' };
+  }
+
+  /** The last rendered frame (offscreen mode only). */
+  async readFrame(): Promise<{ width: number; height: number; data: Uint8ClampedArray } | null> {
+    if (!this.offscreen) return null;
+    const { target } = this.frameTarget();
+    if (target.kind !== 'texture') return null;
+    return Renderer.readTexture(this.backend, target.texture);
+  }
+
+  get diagnostics() {
+    return this.backend.diagnostics;
   }
 
   /* ------------------------------------------------------------ frame */
@@ -361,9 +406,10 @@ export class Engine {
     this.dirty = false;
 
     const rec = this.backend.beginCommands('render', this.collectTimings);
+    const ft = this.frameTarget();
     this.renderer.render(rec, {
-      target: { kind: 'surface' },
-      targetFormat: this.backend.surfaceFormat,
+      target: ft.target,
+      targetFormat: ft.format,
       width: this.surfaceW,
       height: this.surfaceH,
       view: this.view,
@@ -827,6 +873,7 @@ export class Engine {
 
   destroy(): void {
     this.destroyed = true;
+    this.frameTex?.destroy();
     if (this.saveTimer) clearTimeout(this.saveTimer);
     this.pipeline.destroy();
     this.renderer.destroy();

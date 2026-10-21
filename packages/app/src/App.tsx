@@ -40,6 +40,8 @@ export function App() {
           persistence,
           document,
           historyBudgetTiles: phone ? 512 : 1024,
+          // Headless test harness: render into an offscreen texture (no swapchain).
+          offscreen: new URLSearchParams(location.search).get('headless') === '1',
         });
         if (lastId && document && persistence) {
           const tiles = await persistence.loadTiles(lastId);

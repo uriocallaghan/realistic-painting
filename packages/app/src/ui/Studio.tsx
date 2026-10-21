@@ -11,6 +11,7 @@ import { Menu, type NewPaintingSpec } from './Menu';
 import { Lab } from '../lab/Lab';
 import { exportPng } from './exportPng';
 import { BrushCursor } from './BrushCursor';
+import { paintStroke, playScene, sceneById } from '../lab/scenes';
 
 export interface BrushState {
   brushId: string;
@@ -95,6 +96,42 @@ export function Studio({
     setToast(msg);
     window.setTimeout(() => setToast((t) => (t === msg ? null : t)), 2200);
   }, []);
+
+  // ---- test harness hooks (headless runs and the Lab)
+  useEffect(() => {
+    const params = new URLSearchParams(location.search);
+    if (params.get('headless') !== '1' && !lab) return;
+    const w = window as Window & { __linseed?: unknown };
+    w.__linseed = {
+      engine,
+      readFrame: () => engine.readFrame(),
+      exportPixels: () => engine.exportPixels(),
+      stats: () => engine.stats,
+      diagnostics: () => ({
+        events: [...engine.diagnostics.events],
+        errorCount: engine.diagnostics.errorCount,
+      }),
+      paint: (
+        samples: Parameters<typeof paintStroke>[1],
+        start?: Partial<Parameters<typeof paintStroke>[2]>,
+      ) =>
+        paintStroke(engine, samples, {
+          brushId: brushRef.current.brushId,
+          size: brushRef.current.size,
+          load: brushRef.current.load,
+          ...start,
+        }),
+      scene: (id: string, paced = false) => {
+        const s = sceneById(engine, id);
+        return s ? playScene(engine, s, brushRef.current.brushId, paced) : Promise.resolve();
+      },
+      setBrush: (b: Partial<BrushState>) => setBrush((cur) => ({ ...cur, ...b })),
+      ready: true,
+    };
+    return () => {
+      delete w.__linseed;
+    };
+  }, [engine, lab, setBrush]);
 
   // ---- engine change events re-render the chrome (undo state, title…)
   useEffect(() => engine.on('change', () => bump((n) => n + 1)), [engine]);
