@@ -97,7 +97,8 @@ export class StrokeScheduler {
     let d = this.carry;
     const [tx0, ty0] = tiltVector(prev);
     const [tx1, ty1] = tiltVector(s);
-    let lastF = 0;
+    // The previous substep sits `spacing - carry` before this segment's start.
+    let lastF = (this.carry - spacing) / dist;
     while (d <= dist) {
       const f = d / dist;
       const t = prev.t + (s.t - prev.t) * f;

@@ -109,7 +109,7 @@ export class WebGpuBackend implements GpuBackend {
         size: TIMESTAMP_CAPACITY * 8,
         usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC,
       });
-      for (let i = 0; i < 2; i++) {
+      for (let i = 0; i < 8; i++) {
         this.timingStaging.push(
           device.createBuffer({
             label: `timestamp-staging-${i}`,
@@ -138,13 +138,6 @@ export class WebGpuBackend implements GpuBackend {
     const device = await adapter.requestDevice({
       label: 'linseed',
       requiredFeatures: features,
-      requiredLimits: {
-        maxStorageBufferBindingSize: Math.min(
-          adapter.limits.maxStorageBufferBindingSize,
-          256 * 1024 * 1024,
-        ),
-        maxBufferSize: Math.min(adapter.limits.maxBufferSize, 256 * 1024 * 1024),
-      },
     });
     device.addEventListener('uncapturederror', (ev) => {
       console.error('[linseed/webgpu]', (ev as GPUUncapturedErrorEvent).error.message);

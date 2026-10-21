@@ -68,3 +68,13 @@ Evidence that "the CPU model is the spec" pays for itself before any GPU is invo
 - **Adaptive quality**: drop substep density and bristle count when the frame budget is exceeded; never touch document resolution.
 - **A/B the deposit colour model**: single-layer colour vs. a thin "top layer" plane — compare on a dry-brush stroke over dry paint.
 - **Determinism across devices**: replay the scripted stroke on two GPUs and measure the height/paint difference.
+
+### Addendum — independent code review (same day)
+
+A second, independent read of the GPU code (bind layouts, buffer layouts, copy alignment, queue ordering, coordinate systems) found no WebGPU validation-level defect, and three logic defects that were fixed before the first push to `main`:
+
+- Tile autosave could write an older readback over a newer one (and under the wrong document id after "New"/"Open"). Autosaves are now serialised through a promise chain and capture the document id before the first `await`.
+- `loadDocument` did not end an active stroke, so touching the canvas while a painting was loading could paint onto the new canvas without undo snapshots. It now ends the stroke and waits for pending autosaves.
+- The first substep of every input segment reported `ds = carry` instead of `spacing`, under-depositing at sample boundaries and making the result depend on the input rate. Fixed in `StrokeScheduler`.
+
+Known, deliberately left: after undo-slot eviction `canUndo` turns false before the stroke counter reaches zero (cosmetic); `phys.w` (age) is unused and would lose f16 precision after ~2000 s of document time.

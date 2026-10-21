@@ -473,6 +473,8 @@ export class Engine {
 
   async loadDocument(id: string): Promise<boolean> {
     if (!this.persistence) return false;
+    if (this.activeStroke) this.endStroke();
+    await this.persistChain;
     const doc = await this.persistence.loadDocument(id);
     if (!doc) return false;
     const tiles = await this.persistence.loadTiles(id);
@@ -611,15 +613,23 @@ export class Engine {
     return out;
   }
 
-  private async persistTiles(tiles: number[]): Promise<void> {
-    if (!this.persistence || !tiles.length) return;
-    try {
-      const rev = ++this.tileRev;
-      const planes = await this.readTiles(tiles);
-      await this.persistence.saveTiles(this.doc.id, rev, planes);
-    } catch (err) {
-      console.warn('[linseed] tile autosave failed', err);
-    }
+  /** Tile autosaves are serialised so an older readback can never overwrite a newer one. */
+  private persistChain: Promise<void> = Promise.resolve();
+
+  private persistTiles(tiles: number[]): Promise<void> {
+    if (!this.persistence || !tiles.length) return Promise.resolve();
+    const docId = this.doc.id;
+    const rev = ++this.tileRev;
+    this.persistChain = this.persistChain.then(async () => {
+      try {
+        const planes = await this.readTiles(tiles);
+        if (this.destroyed) return;
+        await this.persistence!.saveTiles(docId, rev, planes);
+      } catch (err) {
+        console.warn('[linseed] tile autosave failed', err);
+      }
+    });
+    return this.persistChain;
   }
 
   /* ------------------------------------------------------------ export */
