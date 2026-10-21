@@ -2,6 +2,38 @@
 
 All notable changes to Linseed are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.2.0] — 2026-10-21
+
+Ten review-and-fix rounds over the engine and the app, still without a GPU in the build environment. Each round was verified with typecheck, lint, naga shader validation, the unit suite and the Playwright shell suite.
+
+### Fixed
+
+- **Paintings could not be reopened**: strokes recorded without a barrel azimuth (mouse, finger, most styluses) store `NaN`, which the schema rejected on load. Found by the new persistence test.
+- Tile autosave could overwrite newer tiles with an older readback, or save under the wrong document after "New"/"Open"; autosaves are serialised and bound to the document id.
+- Loading a painting while a stroke was in progress painted onto the new canvas without undo snapshots.
+- The first substep of every input segment under-reported its travel, making deposit depend on the input sample rate.
+- Incremental stroke sync now rewrites from the first differing stroke after undo + new stroke.
+- A stroke that never touched the canvas (hover, zero pressure) no longer creates an empty undo step or a document entry.
+- Zero pressure could still produce contacts because of bristle length jitter; the longest bristle now touches first and `p = 0` never touches.
+
+### Changed
+
+- **Battery**: idle frames are skipped entirely; drying stops once the last deposit is older than 40·τ.
+- **Physics**: after pickup, coverage follows the film (`cov = 1 − exp(−h/kCov)`); incoming paint stirs into a surface layer about its own thickness instead of the whole wet film; groove depth per splat 0.07 (was 0.35, which would trench the film); pickup rate 0.18 (was 0.32); wet displacement is 35 % of travel, capped at 2 px per batch.
+- **Bristles**: stiffer springs (ω ≈ 95 rad/s, near-critical damping), lag capped at 25 % of the bristle length, tilt lean reduced so the mark stays under the pen tip, and the first contact deposits a dab before the pen moves.
+- **Performance**: closure-free cell binning, scratch buffer reuse, a second batch set per frame when a fast sweep queues more than one frame of substeps, cheaper bristle maths, no backdrop filters over the live canvas.
+- Undo atlas is 512 tiles (40 MB) on phones, 1024 (80 MB) elsewhere.
+- Persistence is now DB version 2 with an incremental stroke store; corrupted tile rows are skipped; the browser is asked for persistent storage.
+- Dock, top bar and sheets are opaque panels (no glassmorphism).
+
+### Added
+
+- Two-finger tap = undo, three-finger tap = redo; brush-size cursor ring under a mouse or hovering pencil.
+- New painting sheet (title, 1024/1536/2048 px — 3072 on desktop — and surface preset), rename, delete with confirmation, paintings list always available, keyboard shortcut list on desktop, light reset.
+- Automatic recovery after `device.lost`: new device, resources rebuilt, painting restored from local storage.
+- Screen wake lock while the studio is open; hourly service-worker update check; iOS "Add to Home Screen" hint; storage usage in About; "storage full" warning.
+- Tests: persistence (fake-indexeddb), tile history with a fake GPU backend, scheduler contact details, gesture composition; 39 unit tests in total.
+
 ## [0.1.0] — 2026-10-21
 
 First buildable, deployable version. Built and validated in a cloud container without a GPU; not yet observed on real hardware (see `docs/DEVICE-TESTING.md`).
@@ -30,4 +62,3 @@ First buildable, deployable version. Built and validated in a cloud container wi
 - Bristle contact is computed against a flat canvas; the painted relief does not push bristles yet.
 - No predicted-event ghost stroke; latency relies on the per-region simulation running inside the frame.
 - Minified (zoomed-out) rendering is single-tap bilinear and may alias.
-- A lost GPU device requires a reload (the painting is restored from IndexedDB).

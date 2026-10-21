@@ -6,12 +6,12 @@ Legend: ✅ done · 🟡 partial · ⬜ todo. "Done" means implemented and passi
 
 - ✅ Installable PWA (manifest, service worker, icons, standalone display, safe areas)
 - ✅ Responsive studio chrome for iPad (floating dock, contextual inspector) and iPhone (bottom sheet, thumb controls)
-- ✅ Pan / zoom / rotate with two fingers; wheel + shift-wheel on desktop; fit-to-screen
+- ✅ Pan / zoom / rotate with two fingers; two-finger tap undo, three-finger tap redo; wheel + shift-wheel on desktop; fit-to-screen
 - ✅ Apple Pencil input: pressure, tilt, azimuth/altitude, coalesced events; finger policy
 - ✅ Document system: versioned schema, stroke history, autosave, reopen last painting, painting list
 - ✅ Compatibility screen when WebGPU is unavailable
 - 🟡 Resize / orientation preserves artwork and viewport (centre kept; zoom not refitted)
-- ⬜ Document management UI (rename, delete, canvas size and substrate choice on creation)
+- ✅ Document management UI (rename, delete, canvas size and substrate choice on creation)
 
 ## Phase 2 — Physical Oil Engine
 
@@ -54,7 +54,7 @@ Legend: ✅ done · 🟡 partial · ⬜ todo. "Done" means implemented and passi
 - ✅ IndexedDB persistence with deflated tiles
 - 🟡 Benchmark harness (`npm run bench`) — exists, no results from real hardware yet
 - ⬜ Adaptive quality (substeps, bristles) under frame-budget pressure
-- ⬜ In-session recovery from `device.lost` (currently: reload, restored from IndexedDB)
+- ✅ In-session recovery from `device.lost` (new device, resources rebuilt, restored from IndexedDB)
 - ⬜ MSL shader catalog and Metal backend
 
 ## Deferred
@@ -69,4 +69,3 @@ Legend: ✅ done · 🟡 partial · ⬜ todo. "Done" means implemented and passi
 - Predicted-event ghost ribbon for lower perceived latency.
 - Height-aware bristle contact.
 - Minification quality when zoomed out.
-- Device-loss recovery without a reload.

@@ -78,3 +78,13 @@ A second, independent read of the GPU code (bind layouts, buffer layouts, copy a
 - The first substep of every input segment reported `ds = carry` instead of `spacing`, under-depositing at sample boundaries and making the result depend on the input rate. Fixed in `StrokeScheduler`.
 
 Known, deliberately left: after undo-slot eviction `canUndo` turns false before the stroke counter reaches zero (cosmetic); `phys.w` (age) is unused and would lose f16 precision after ~2000 s of document time.
+
+## 2026-10-21 (later) — ten review rounds
+
+Ten passes over the code, one area each (engine lifecycle, shader physics, bristle model, input, UI, platform, persistence, performance, tests, closure), still without a GPU. Each pass was required to produce concrete fixes and to pass the full check before commit. The most important findings:
+
+- **Release blocker found by a test, not by reading**: `NaN` azimuth rejected by zod on reload. Nobody would have reopened a painting painted with a mouse or a finger. Lesson repeated: the persistence round-trip tests pay for themselves immediately.
+- **Physics constants were off by about 5×** where several splats overlap per bristle pass (groove depth, pickup). The per-splat vs per-pass distinction is now documented in `presets.ts`. These remain estimates until the stroke is seen on hardware.
+- **The mixing depth question**: mixing the incoming paint with the whole wet film made a blue stroke over thick wet yellow come out yellow. Stirring into a layer about as thick as the deposit is closer to what a brush does; this is an approximation to be judged visually.
+- **Battery**: a painting app must not render idle frames. The engine now skips them; the Lab's fps therefore reads low when nothing moves, by design.
+- Open experiments, unchanged: height-aware contact, predicted-event ghost ribbon, two-plane K/S, OPFS, adaptive quality under frame pressure.
