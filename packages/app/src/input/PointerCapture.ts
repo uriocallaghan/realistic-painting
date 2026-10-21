@@ -20,6 +20,11 @@ export interface PointerCaptureCallbacks {
   onPenSeen?(): void;
   /** Screen px (device pixels) → used for probes etc. */
   onTap?(x: number, y: number): void;
+  /** Two-finger tap (undo) and three-finger tap (redo), Procreate-style. */
+  onTwoFingerTap?(): void;
+  onThreeFingerTap?(): void;
+  /** Hover position in device pixels for the brush cursor; `visible` false when the pointer leaves. */
+  onHover?(x: number, y: number, visible: boolean): void;
 }
 
 interface Touch {
@@ -36,7 +41,14 @@ export class PointerCapture {
   private painting: number | null = null;
   private strokeStart = 0;
   private touches = new Map<number, Touch>();
-  private gesture: { p1: Touch; p2: Touch; view: ViewTransform } | null = null;
+  private gesture: {
+    p1: Touch;
+    p2: Touch;
+    view: ViewTransform;
+    t: number;
+    moved: boolean;
+    maxTouches: number;
+  } | null = null;
   private panDrag: { x: number; y: number; view: ViewTransform } | null = null;
   private tapStart: { x: number; y: number; t: number } | null = null;
   private readonly ac = new AbortController();
@@ -126,17 +138,29 @@ export class PointerCapture {
         // Second finger: cancel any finger stroke and start a gesture.
         if (this.painting !== null && this.painting !== -1) this.finish();
         const [a, b] = [...this.touches.values()];
-        this.gesture = { p1: a!, p2: b!, view: { ...this.cb.getView() } };
+        this.gesture = {
+          p1: a!,
+          p2: b!,
+          view: { ...this.cb.getView() },
+          t: e.timeStamp,
+          moved: false,
+          maxTouches: 2,
+        };
         this.tapStart = null;
         return;
       }
-      if (this.touches.size > 2) return;
+      if (this.touches.size > 2) {
+        if (this.gesture)
+          this.gesture.maxTouches = Math.max(this.gesture.maxTouches, this.touches.size);
+        return;
+      }
     }
     if (this.painting !== null) return;
     this.el.setPointerCapture?.(e.pointerId);
     if (this.shouldPaint(e)) {
       this.painting = e.pointerId;
       this.strokeStart = e.timeStamp;
+      this.cb.onHover?.(sx, sy, e.pointerType !== 'touch');
       this.cb.onStrokeBegin(this.sample(e, this.strokeStart));
       return;
     }
@@ -153,14 +177,23 @@ export class PointerCapture {
 
     if (this.gesture && this.touches.size >= 2) {
       const [a, b] = [...this.touches.values()];
-      this.applyGesture(a!, b!);
+      if (!this.gesture.moved) {
+        const g = this.gesture;
+        const moved =
+          Math.hypot(a!.x - g.p1.x, a!.y - g.p1.y) > 8 * this.dpr ||
+          Math.hypot(b!.x - g.p2.x, b!.y - g.p2.y) > 8 * this.dpr;
+        if (moved) g.moved = true;
+      }
+      if (this.gesture.moved) this.applyGesture(a!, b!);
       return;
     }
+    if (e.pointerType !== 'touch' && this.painting === null) this.cb.onHover?.(sx, sy, true);
     if (this.painting === e.pointerId) {
       const events: PointerEvent[] =
         typeof e.getCoalescedEvents === 'function' ? e.getCoalescedEvents() : [];
       const list = events.length ? events : [e];
       this.cb.onStrokeExtend(list.map((ev) => this.sample(ev, this.strokeStart)));
+      if (e.pointerType !== 'touch') this.cb.onHover?.(sx, sy, true);
       return;
     }
     if (this.panDrag && (e.buttons || e.pointerType === 'touch')) {
@@ -174,8 +207,13 @@ export class PointerCapture {
     if (e.pointerType === 'touch') {
       this.touches.delete(e.pointerId);
       if (this.gesture && this.touches.size < 2) {
+        const g = this.gesture;
         this.gesture = null;
         this.panDrag = null;
+        if (!g.moved && e.timeStamp - g.t < 300) {
+          if (g.maxTouches >= 3) this.cb.onThreeFingerTap?.();
+          else this.cb.onTwoFingerTap?.();
+        }
         return;
       }
     }
@@ -193,6 +231,7 @@ export class PointerCapture {
   };
 
   private onLeave = (e: PointerEvent): void => {
+    if (e.pointerType !== 'touch') this.cb.onHover?.(0, 0, false);
     if (this.painting === e.pointerId && e.pointerType === 'mouse') this.finish();
   };
 

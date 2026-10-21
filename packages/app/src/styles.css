@@ -689,3 +689,23 @@ input[type='range']::-moz-range-thumb {
     background: transparent;
   }
 }
+
+/* ---------- brush cursor ---------- */
+.chrome > .brush-cursor,
+.brush-cursor {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.85);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.45);
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.12s ease;
+  will-change: transform;
+}
+.brush-cursor[data-visible='true'] {
+  opacity: 1;
+}

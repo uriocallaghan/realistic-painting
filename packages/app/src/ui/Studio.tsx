@@ -10,6 +10,7 @@ import { LightDial } from './LightDial';
 import { Menu } from './Menu';
 import { Lab } from '../lab/Lab';
 import { exportPng } from './exportPng';
+import { BrushCursor } from './BrushCursor';
 
 export interface BrushState {
   brushId: string;
@@ -74,6 +75,7 @@ export function Studio({
     readFlag(FINGER_KEY, !readFlag(PENCIL_KEY, false)),
   );
   const captureRef = useRef<PointerCapture | null>(null);
+  const cursorRef = useRef<HTMLDivElement>(null);
   const [probeAt, setProbeAt] = useState<[number, number] | null>(null);
 
   const setBrush = useCallback((next: BrushState | ((b: BrushState) => BrushState)) => {
@@ -189,6 +191,20 @@ export function Studio({
         setInspector(null);
         setMenuOpen(false);
         setProbeAt([sx, sy]);
+      },
+      onTwoFingerTap: () => engine.undo(),
+      onThreeFingerTap: () => engine.redo(),
+      onHover: (sx, sy, visible) => {
+        const el = cursorRef.current;
+        if (!el) return;
+        const dpr = cap.dpr;
+        el.dataset.visible = String(visible);
+        if (visible) {
+          const d = Math.max(4, (brushRef.current.size * engine.view.scale) / dpr);
+          el.style.width = `${d}px`;
+          el.style.height = `${d}px`;
+          el.style.transform = `translate(${sx / dpr - d / 2}px, ${sy / dpr - d / 2}px)`;
+        }
       },
     });
     cap.dpr = Math.min(DPR_CAP, window.devicePixelRatio || 1);
@@ -369,6 +385,7 @@ export function Studio({
         />
       )}
       <LightDial engine={engine} />
+      <BrushCursor ref={cursorRef} />
       {lab && (
         <Lab
           engine={engine}
