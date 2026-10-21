@@ -195,10 +195,11 @@ export class BrushSimulator {
       const s = Math.sin(this.theta);
       const pen = st.p * this.penMax;
       const fan = 1 + splay * st.p;
-      // Tilt leans the tips away from the barrel and loads the leading side.
+      // Tilt leans the tips slightly away from the barrel and loads the
+      // leading side. Kept small so the mark stays under the pen tip.
       const tiltMag = Math.hypot(st.tiltX, st.tiltY);
-      const leanX = st.tiltX * this.len * 0.45;
-      const leanY = st.tiltY * this.len * 0.45;
+      const leanX = st.tiltX * this.len * 0.15;
+      const leanY = st.tiltY * this.len * 0.15;
 
       for (let i = 0; i < n; i++) {
         const ru = u[i]! * fan;
@@ -229,7 +230,7 @@ export class BrushSimulator {
         const ex = px - gx;
         const ey = py - gy;
         const e = Math.hypot(ex, ey);
-        const maxLag = this.len * 0.35;
+        const maxLag = this.len * 0.25;
         if (e > maxLag) {
           px = gx + (ex / e) * maxLag;
           py = gy + (ey / e) * maxLag;

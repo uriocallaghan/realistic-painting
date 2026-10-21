@@ -65,7 +65,9 @@ export class StrokeScheduler {
         tiltY: ty,
         azimuth: s.azimuth,
         dt: 0.001,
-        ds: 0,
+        // The first contact is a dab: give it one spacing of travel so the
+        // bristles deposit even before the pen moves.
+        ds: this.opts.spacing,
       });
       this.lastT = s.t;
       this.carry = this.opts.spacing;

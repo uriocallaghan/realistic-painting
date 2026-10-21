@@ -53,9 +53,11 @@ export const HOG_FLAT: BrushPreset = {
   aspect: 0.22,
   lengthFactor: 1.6,
   lengthJitter: 0.08,
-  stiffness: 2600,
-  damping: 62,
-  friction: 140,
+  // ω ≈ 95 rad/s: a tip settles in ~10 ms and lags a fast stroke by a few px,
+  // not by half the brush. Damping just under critical; drag adds while touching.
+  stiffness: 9000,
+  damping: 150,
+  friction: 110,
   splay: 0.22,
   tipRadius: 0.75,
   tipRadiusGain: 1.1,
@@ -78,7 +80,7 @@ export const FILBERT: BrushPreset = {
   shape: 'filbert',
   bristleCount: 120,
   aspect: 0.3,
-  stiffness: 1800,
+  stiffness: 6000,
   splay: 0.16,
   groove: 0.2,
 };
