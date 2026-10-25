@@ -1,7 +1,8 @@
 import type { RGB } from './PigmentModel';
 
 /**
- * A small studio palette of oil colours.
+ * The classic studio palette of oil colours ("Studio Oils" in the palette
+ * picker; see palettes.ts for the other palettes).
  *
  * Values are approximate *linear* reflectances of the masstone, derived from
  * typical sRGB swatches of the named pigments. They are tuning data, not
@@ -43,6 +44,15 @@ export const PALETTE: readonly Pigment[] = [
     hiding: 2.6,
   },
   {
+    id: 'lemon-yellow',
+    name: 'Lemon Yellow',
+    ci: 'PY3',
+    reflectance: hex('#f3e23a'),
+    strength: 0.9,
+    dryRoughness: 0.4,
+    hiding: 1.0,
+  },
+  {
     id: 'cadmium-yellow',
     name: 'Cadmium Yellow',
     ci: 'PY35',
@@ -59,6 +69,15 @@ export const PALETTE: readonly Pigment[] = [
     strength: 0.8,
     dryRoughness: 0.55,
     hiding: 1.4,
+  },
+  {
+    id: 'cadmium-orange',
+    name: 'Cadmium Orange',
+    ci: 'PO20',
+    reflectance: hex('#ec7a1c'),
+    strength: 1.1,
+    dryRoughness: 0.4,
+    hiding: 1.6,
   },
   {
     id: 'cadmium-red',
@@ -79,6 +98,15 @@ export const PALETTE: readonly Pigment[] = [
     hiding: 0.35,
   },
   {
+    id: 'quinacridone-magenta',
+    name: 'Quinacridone Magenta',
+    ci: 'PR122',
+    reflectance: hex('#9c1f5c'),
+    strength: 1.3,
+    dryRoughness: 0.3,
+    hiding: 0.45,
+  },
+  {
     id: 'ultramarine-blue',
     name: 'Ultramarine Blue',
     ci: 'PB29',
@@ -86,6 +114,15 @@ export const PALETTE: readonly Pigment[] = [
     strength: 1.0,
     dryRoughness: 0.5,
     hiding: 0.7,
+  },
+  {
+    id: 'cerulean-blue',
+    name: 'Cerulean Blue',
+    ci: 'PB35',
+    reflectance: hex('#2f7fb8'),
+    strength: 0.8,
+    dryRoughness: 0.5,
+    hiding: 1.3,
   },
   {
     id: 'phthalo-blue',
@@ -106,6 +143,15 @@ export const PALETTE: readonly Pigment[] = [
     hiding: 0.5,
   },
   {
+    id: 'sap-green',
+    name: 'Sap Green',
+    ci: 'PG7+PY150',
+    reflectance: hex('#3f5a1f'),
+    strength: 1.0,
+    dryRoughness: 0.35,
+    hiding: 0.6,
+  },
+  {
     id: 'burnt-sienna',
     name: 'Burnt Sienna',
     ci: 'PBr7',
@@ -124,6 +170,15 @@ export const PALETTE: readonly Pigment[] = [
     hiding: 1.1,
   },
   {
+    id: 'paynes-grey',
+    name: 'Payne’s Grey',
+    ci: 'PB29+PBk9',
+    reflectance: hex('#2c3440'),
+    strength: 1.2,
+    dryRoughness: 0.45,
+    hiding: 1.2,
+  },
+  {
     id: 'ivory-black',
     name: 'Ivory Black',
     ci: 'PBk9',
@@ -133,12 +188,6 @@ export const PALETTE: readonly Pigment[] = [
     hiding: 1.6,
   },
 ];
-
-export function pigmentById(id: string): Pigment {
-  const p = PALETTE.find((x) => x.id === id);
-  if (!p) throw new Error(`Unknown pigment ${id}`);
-  return p;
-}
 
 /** Display colour (sRGB hex) for UI swatches. */
 export function pigmentHex(p: Pigment): string {

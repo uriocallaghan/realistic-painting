@@ -1,0 +1,279 @@
+# Auditoria interna de realisme — pinzells i motor visual
+
+Data: 2026-10-25 · Versió auditada: 0.4.0 · Maquinari: Mac amb GPU Apple (Metal) a Chrome amb WebGPU.
+
+Primera vegada que el motor s'ha vist funcionant en una GPU real. Les mesures s'han fet amb l'arnès `?headless=1`
+(`window.__linseed`): pinzellades rectes de 1650 px, llegint el pla d'alçades (µm) amb `engine.readTiles()` i
+renderitzant amb `engine.readFrame()`.
+
+## Resum
+
+El motor té una base física sòlida (cerres amb molla, dipòsit/recollida per cerra, barreja Kubelka–Munk,
+capes òptiques, assecat), però **els paràmetres el fan semblar un traç de vector**: la pintura s'acaba massa
+aviat, la capa és massa prima, el relleu és massa suau per veure's sota la llum i l'oli no brilla. El problema
+principal no és d'arquitectura sinó de calibratge, més dues peces que falten (llum d'entorn i un model de
+reserva de pintura que es buidi de manera gradual).
+
+## Troballes (mesurades)
+
+| #   | Àrea              | Què passa                                                                                                            | Mesura                                                                 | Gravetat        |
+| --- | ----------------- | -------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- | --------------- |
+| 1   | Càrrega           | El pinzell es queda sense pintura a 1/3 d'una pinzellada llarga                                                      | Alçada mitjana: 61 µm a 200 px → 19 µm a 600 px → 1,7 µm a 900 px      | **Crítica**     |
+| 2   | Càrrega           | Quan s'acaba, s'acaba de cop: no hi ha la cua de pinzell sec (scumble)                                               | La punta es buida en ~10 px quan la reserva arriba a 0                 | Alta            |
+| 3   | Espàtula          | L'espàtula diposita una pel·lícula gairebé invisible                                                                 | 3,9 µm de mitjana (una espàtula real: 300–1000 µm)                     | **Crítica**     |
+| 4   | Cos de la pintura | La pel·lícula d'un pinzell de porc carregat és massa prima                                                           | 60 µm màx. al principi; l'oli real d'un pinzell carregat fa 100–300 µm | Alta            |
+| 5   | Relleu            | Els solcs de les cerres són massa poc profunds i suaus; el normal surt d'un Sobel 3×3 que encara suavitza més        | Pendent típic ≈ 0,07 (4°): sota la llum no es veu la textura           | Alta            |
+| 6   | Brillantor        | L'oli humit es veu mat. Només hi ha especular d'una llum puntual i quasi cap normal hi apunta                        | Sense reflexos a les crestes                                           | Alta            |
+| 7   | Assecat           | L'oli s'asseca en 2–3 minuts (`wetTau` 150 s). L'oli real triga hores: el mullat sobre mullat desapareix massa aviat | τ = 150 s                                                              | Mitjana         |
+| 8   | Llum              | La llum per defecte (50° d'elevació) amaga el relleu; la pintura es fotografia a 30–40°                              | —                                                                      | Mitjana         |
+| 9   | Pinzell sec       | Gairebé invisible fins i tot amb càrrega alta                                                                        | —                                                                      | Mitjana         |
+| 10  | Mescla            | Groc + ultramar dona un verd oliva fosc i uniforme; les cintes de color de cada cerra es perden ràpid                | Visual                                                                 | Baixa           |
+| 11  | Paleta            | 11 pigments, molt foscos i apagats; no hi ha paletes ni noms d'agrupació                                             | —                                                                      | Alta (producte) |
+
+Coses que ja estan bé: la dinàmica de cerres (marques diferents per pinzell, vores irregulars), la paritat
+GPU↔CPU (0,78 %), les veladures transparents (alizarina sobre blanc) i les vores trencades del pinzell fan.
+
+## Causa arrel de la càrrega (troballes 1–2)
+
+Per cerra: `dipòsit/px = massaPunta × depositRate × força`. La punta es reomple de la reserva a
+`REFILL_RATE × dèficit`. En estat estable la punta queda al ~71 % i el pinzell gasta
+≈ `0,0057 × capacitat` per px i per cerra, és a dir, **tota la càrrega en ~175 px a força 1** (~120 px apretant).
+A més, la reserva i la punta compartien una sola escala (`capacity`): no es podia fer durar més el pinzell
+sense fer la capa més gruixuda.
+
+## Correccions aplicades en aquesta ronda (v0.5.0)
+
+**Càrrega de pintura (troballes 1–3).**
+
+1. **Reserva separada de la punta.** Cada pinzell té un `reservoir` (múltiple de la capacitat de la punta,
+   10–16×). El gruix de la pinzellada depèn de la punta; la distància que pinta, de la reserva.
+2. **Saturació del pèl.** La punta es manté plena en proporció a com de saturat està el pèl respecte d'un
+   pinzell carregat del tot (`TIP_TARGET_MIN + … × sat^0.6`), i el flux capil·lar també
+   (`FLOW_FLOOR + … × sat^0.75`). Resultat: una sucada lleugera fa una veladura prima, una de plena fa
+   empast, i tota pinzellada s'aprima gradualment fins a acabar en pinzell sec sobre els fils de la tela.
+   La GPU (`bristle_load.wgsl`) i la CPU (`stepLoad`) fan exactament el mateix.
+3. **La quantitat de càrrega pesa més** (reserva ∝ quantitat^1,8): al 35 % el pinzell s'esgota i fa scumble;
+   al 85 % pinta tota la tela.
+
+**Material i pinzells (troballes 4–5, 9).**
+
+4. Calibratge del cos de cada pinzell (porc, bright, round, fan, sable, espàtula, sec).
+5. **Pèls que s'agrupen en flocs** (`clump`): striacions i petits buits com en una pinzellada real.
+6. **Pèls que deriven** lateralment sobre el gra de la tela (`wander`): vores irregulars i solcs no rectilinis.
+7. **Espàtula inclinada** (−34° respecte de la trajectòria), com s'arrossega de debò.
+
+**Render (troballes 5–6, 8 i fidelitat de color).**
+
+8. **Llum calibrada**: una capa plana i gruixuda sota la llum per defecte reflecteix exactament el seu color.
+   Abans la superfície rebia 1,9× la llum i l'ACES desplaçava els tons (el groc de cadmi sortia llimona).
+   Ara el to-mapping preserva el to i només comprimeix els reflexos.
+9. **Reflex d'entorn d'estudi** (finestra suau en la direcció de la llum + sala fosca, amb Fresnel): l'oli humit
+   brilla a les crestes, el sec queda setinat.
+10. **Normals més nítides** (diferències centrals barrejades amb Sobel).
+11. **Tela preparada amb gesso blanc** (abans tenia un to de lli cru i fosc) i llum per defecte a 41°.
+
+**Assecat (troballa 7).** τ base de 20 min (abans 150 s) i un botó «Assecar» (passa un dia) per pintar per capes.
+També s'ha corregit un error: un salt de temps llarg no assecava la pintura (`tickDrying` comparava amb el
+final de l'interval).
+
+**Paletes (troballa 11).** 9 paletes amb nom: Studio Oils (17 colors) i les 8 de referència, amb cada color
+variat un 1 % per canal.
+
+## Pendent (següents rondes, per ordre d'impacte)
+
+1. Contacte de les cerres amb el relleu (ara les cerres veuen una tela plana): les crestes seques haurien
+   d'agafar més pintura que les valls, cosa que es nota molt en el pinzell sec.
+2. K i S per pigment (Kubelka–Munk de dues constants): ara ultramar + blanc queda massa blau i groc + blau,
+   massa fosc.
+3. El pinzell sec continua sent molt subtil (1–6 µm); el patró del teixit es veu massa regular en scumbles.
+4. Viscositat/cos per pigment (el blanc de titani és més pastós que l'alizarina).
+5. AO progressiu de més qualitat quan no es pinta, i mipmaps quan s'allunya la vista.
+6. Pinzell brut entre pinzellades (ara cada pinzellada torna a carregar el pinzell net).
+7. No està verificat que l'assecat («Assecar») quedi desat si es tanca l'app just després: les tessel·les
+   es desen amb cada pinzellada, no amb l'assecat.
+
+## Verificació
+
+Mateix escenari abans i després: porc pla, 28 px, groc + ultramar, 85 %, pinzellada recta de 1650 px amb
+la pressió del guió de proves (puja fins al 80 % i baixa al 30 % a partir de ~1370 px). GPU Apple (Metal).
+
+| Punt de la pinzellada | Abans  | Després |
+| --------------------- | ------ | ------- |
+| 200 px                | 61 µm  | 43 µm   |
+| 600 px                | 19 µm  | 97 µm   |
+| 900 px                | 1,7 µm | 91 µm   |
+| 1100 px               | ~0 µm  | 65 µm   |
+| 1400 px (pressió 30%) | 0 µm   | 18 µm   |
+| 1700 px (pressió 30%) | 0 µm   | 15 µm   |
+| Espàtula (mitjana)    | 3,9 µm | 227 µm  |
+
+Amb pressió constant (60 %), el porc al 85 % pinta tota la tela i passa de 71 a 48 µm; al 35 % fa un scumble
+de 6–11 µm. Glaçat d'alizarina al 25 %: 8 µm (transparent), al 50 %: 26 µm, al 85 %: 88 µm.
+
+Proves: 55 tests unitaris i visuals, 11 tests e2e (incloent el motor real a SwiftShader i la paritat GPU↔CPU,
+1,70 % de diferència mitjana), validació de tots els shaders amb naga.
+
+## Ronda 2 (v0.6.0) — ombres estranyes, aspecte plasticós, eines
+
+### Ombres fosques on s'amuntega la pintura
+
+Reproduït fregant el pinzell endavant i enrere al mateix lloc: l'alçada de la pintura arribava a
+**3,9 milions de µm** (uns 4 m) i aquests pics feien les taques negres. Tres causes, totes corregides a la GPU i a
+la CPU:
+
+1. **Recollida sense conservació de massa.** Totes les cerres d'un lot llegeixen l'estat del llenç d'abans del
+   lot, així que desenes de contactes es podien endur cadascun la meitat de la mateixa pintura, i el pinzell la
+   tornava a dipositar: pintura creada del no-res. Ara la recollida es reparteix segons el solapament real dels
+   contactes del lot (`contactOverlap`).
+2. **El desplaçament de pintura humida en recollia dels veïns sense treure-la'n** (advecció semi-lagrangiana no
+   conservativa). Ara mai no supera ni el que hi havia ni el que hi arriba.
+3. **La humitat podia sortir de [0, 1] i esdevenir NaN**, cosa que esborrava l'alçada i deixava un "forat" de tela
+   neta. S'ha limitat la humitat, s'ha posat un sostre físic de 3 mm i hi ha guardes perquè cap valor no finit
+   entri al llenç.
+
+A més, un pinzell carregat sobre una capa humida gruixuda ara llisca i empeny la pintura en lloc d'apilar-la
+(`WET_SLIDE_UM`). Amb el mateix fregat, l'alçada queda entre 190 i 380 µm.
+
+### Llum i aspecte plasticós
+
+| Causa                                      | Abans                          | Ara                                       |
+| ------------------------------------------ | ------------------------------ | ----------------------------------------- |
+| Rugositat de l'oli humit                   | 0,07 (mirall)                  | 0,24, més una gra microscòpica de pigment |
+| Finestra d'estudi reflectida               | 5,0                            | 2,4 i més suau                            |
+| Llum que s'escampa dins la capa de pintura | cap (ombrejat de plàstic opac) | _wrap lighting_ 0,2                       |
+| Ombres del relleu                          | fins a 85 % de foscor          | màxim 50 %, més suaus                     |
+| Oclusió ambiental                          | 1,1                            | 0,75                                      |
+
+La calibració de color de la ronda 1 es manté: una capa plana continua mostrant exactament el seu color.
+
+### Auditoria d'eines
+
+| Eina d'un pintor a l'oli                                                      | Abans              | Ara                                                  |
+| ----------------------------------------------------------------------------- | ------------------ | ---------------------------------------------------- |
+| Pinzells (porc pla, bright, filbert, rodó, ventall, sable, pinzell sec)       | ✅                 | ✅                                                   |
+| Espàtula                                                                      | ✅                 | ✅                                                   |
+| **Rigger** (pèl llarg i fi per a línies)                                      | ❌                 | ✅                                                   |
+| **Difuminador** (pinzell net que fon colors humits sense afegir pintura)      | ❌                 | ✅                                                   |
+| **Drap** (treu pintura humida i descobreix la tela; la pintura seca es queda) | ❌                 | ✅                                                   |
+| Dissolvent / medi per diluir                                                  | ❌                 | ❌ pendent (cal un model de concentració de pigment) |
+| Esgrafiat (rascar fins a la tela)                                             | parcial (espàtula) | parcial                                              |
+
+Tocar un color amb el difuminador o el drap actius torna al darrer pinzell de pintar.
+
+### Selector d'eines
+
+Ja no té text: cada eina es mostra amb **una pinzellada real que ha fet** (renderitzada pel motor, `npm run previews`
+regenera les imatges). Les eines netes (difuminador, drap) formen un grup a part. El botó de la barra mostra la
+pinzellada de l'eina activa. Els noms queden com a etiqueta d'accessibilitat i com a tooltip al Mac.
+
+### Proves
+
+58 tests unitaris i visuals (nous: el drap treu pintura humida i respecta la seca; el difuminador no afegeix
+pintura i suavitza la vora entre dos colors), 11 tests e2e i paritat GPU↔CPU de 1,63 %.
+
+## Ronda 3 (v0.7.0) — profunditat de l'impasto, panell de superfície, pinzells grans
+
+### Poc impasto
+
+Les capes es simulen amb el gruix real (desenes o centenars de µm). Sota el llum de 41° i amb 150 µm per píxel, aquests
+pendents queden molt suaus i el relleu es llegia pla. Ara l'ombrejat aplica un **guany visual d'alçada** (`IMPASTO_GAIN`
+3,5) a les normals, a l'oclusió i a les ombres projectades. La pintura no canvia de gruix, i per tant tampoc canvien la
+càrrega ni la física: només es veu com a l'estudi, amb llum rasant, a un braç de distància. La recerca dona un relleu real
+de fins a 1–3 mm (escaneigs d'impasto, Elkhuizen et al. 2019).
+
+### Panell «Light & surface» (equivalent al de Rebelle 8)
+
+Rebelle 8 té, a Visual Settings, _Impasto Depth_, _Gloss_, _SoftShadows_ (força i alçada), _Paper Texture_ i
+_Paint Texture_, i no permet orientar la llum. El nostre panell té:
+
+| Control                                      | Rang                | Què fa                                                                                     |
+| -------------------------------------------- | ------------------- | ------------------------------------------------------------------------------------------ |
+| Looks: Studio, Raking, Window, Varnish, Flat | —                   | combinacions preparades (rasant per jutjar el relleu, finestra suau, vernissat, color pla) |
+| Dial del llum + Height + Bright              | 360°, 5–90°, 0,2–2× | direcció, alçada i intensitat del llum (Rebelle no ho té)                                  |
+| Impasto                                      | 0–300 %             | profunditat del relleu (guany de les normals)                                              |
+| Gloss                                        | 0–200 %             | brillantor de l'oli (mat → setinat → vernissat)                                            |
+| Shadows                                      | 0–200 %             | ombres que projecten les crestes                                                           |
+| Occlusion                                    | 0–200 %             | foscor als solcs i entre crestes                                                           |
+| Texture                                      | 0–200 %             | gra de la tela sota la pintura prima                                                       |
+| Interruptor de relleu                        | on/off              | treu i torna a posar el relleu                                                             |
+
+Es desa amb cada quadre. Els quadres antics prenen el valor per defecte (100 %).
+
+### Ratlles regulars a l'espàtula
+
+Les passades d'espàtula mostraven barres transversals cada ~24 px, és a dir, una per cada lot de 32 passos de simulació.
+Hi havia dues causes:
+
+1. Al començament de cada lot, els pèls llegien la tela a sota seu, on hi havia la pintura que el mateix pinzell acabava
+   de deixar (recollien més i dipositaven menys). Ara llegeixen **davant del pinzell**, on el pinzell troba la pintura,
+   igual que el _snapshot_ de Chu et al. (2010) que la recerca recomana.
+2. El desplaçament de pintura humida s'aplicava amb el temps de tot el lot i amb un límit fix per lot, de manera que els
+   píxels de la frontera entre lots es desplaçaven el doble. Ara és proporcional al temps que el pinzell ha estat sobre
+   cada píxel.
+
+Correlació de l'ondulació al període del lot (perfil d'alçada al llarg de la passada):
+
+| Eina                | Abans | Ara                                             |
+| ------------------- | ----- | ----------------------------------------------- |
+| Espàtula            | 0,48  | 0,04                                            |
+| Pinzell pla de porc | 0,73  | 0,45 (residual, dins la textura de les estries) |
+
+També s'ha corregit la línia estranya a l'inici de les passades d'espàtula i de pinzell pla: el pinzell s'orientava de
+costat fins al segon pas.
+
+### Pinzells més grans
+
+Les mides màximes passen de 60–160 px a 200–600 px (5–9 cm en una tela de 30 cm). Amb el mateix nombre de pèls, un pinzell
+gran quedava com un feix d'espaguetis, perquè els pèls eren massa espaiats. A partir d'una mida per eina (`hairSize`), el
+pinzell guanya pèls (fins a 256) i cada pèl s'eixampla prou per tancar els buits. La pintura de cada pèl es reparteix
+perquè la capa tingui el mateix gruix, i la deriva lateral dels pèls creix menys que el pinzell.
+
+### Acabat per eina
+
+La recerca indica que una brillantor uniforme és el que fa semblar la pintura de plàstic. Ara cada eina deixa el seu
+acabat (rugositat): espàtula 0,12 (planells brillants), pèl de porc 0,42, sable 0,28 i pinzell sec 0,6 (mat). L'oli
+fresc és més llis que sec, i en assecar-se perd una mica de brillantor però manté la diferència entre eines.
+
+### Pendent (de la recerca, [docs/research/brush-marks.md](research/brush-marks.md))
+
+- Cresta de pintura al final de la passada en aixecar el pinzell a poc a poc, i final en pinta en una passada ràpida.
+- Un pinzell rodó que es divideix en 2–4 feixos amb poca càrrega i molta pressió.
+- Més de 256 pèls per a pinzells molt grans (estries encara més fines).
+- Ondulació residual per lot als pinzells de pèl, més petita que abans.
+
+## Ronda 4 (v0.8.0) — capes i configuració del full
+
+### Capes
+
+En un oli real, separar colors vol dir pintar sobre una capa seca. Aquí cada capa és una pel·lícula física independent:
+
+- **Separació:** la pintura humida només es barreja i es recull dins de la seva capa. El blau arrossegat sobre un groc
+  humit de la mateixa capa queda verd fosc (36, 51, 34). Si el blau va en una capa a part, queda blau (34, 49, 138).
+- **Composició òptica:** cada capa es desa com el color de la seva pel·lícula sobre la imprimació. A sobre d'una altra
+  capa, actua com un filtre on és prima (una veladura de carmí sobre groc dona un taronja vermellós) i cobreix on és
+  gruixuda i opaca. L'opacitat de la capa suavitza l'efecte.
+- **Relleu:** les alçades de totes les capes visibles se sumen. Les normals, l'oclusió i les ombres projectades veuen
+  la pila sencera.
+- **Fusionar cap avall** combina les dues capes tal com es veien, amb la mateixa fórmula del render.
+- **Desfer** recorda a quina capa pertany cada pinzellada, i per això funciona encara que sigui activa una altra capa.
+- **Assecat:** s'asseca cada capa humida, no només l'activa.
+
+Implementació: textures 2D en array (una capa per slot) a la GPU, fins a 8 capes de ~20 bytes per píxel cadascuna (uns
+84 MB per capa en una tela de 2048²). Les capes noves creixen sota demanda.
+
+### Configuració del full
+
+| Opció                  | Valors                                                                                                                                   |
+| ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| Textura                | lli fi, lli mitjà, cotó gruixut, **jute** (fils gruixuts amb nusos), **paper per a oli** (gra premsat en fred, sense trama), tauler llis |
+| Color de la imprimació | gesso blanc, lli imprimat, ivori, lli cru, gris, gris blavós, imprimatura d'ocre, de siena, d'ombra, gesso negre i qualsevol color       |
+| Imperfeccions          | 0–100 %: crestes del pinzell de gesso, fils més gruixuts, imprimació desigual, motes                                                     |
+| Format (quadre nou)    | quadrat, 4:5, 3:4, 2:3, A (1:√2), 9:16; vertical o horitzontal; 1536–4096 px                                                             |
+
+Les veladures deixen veure el color de la imprimació: una imprimatura tenyeix tot el quadre, com en la pintura clàssica.
+
+### Proves
+
+Hi ha un test nou al navegador amb GPU: dues capes no es barregen, amagar la capa de dalt mostra la de sota i fusionar
+conserva la imatge. També hi ha tests unitaris de l'historial per capes i de la persistència per capes, inclosa la
+migració de quadres antics. La paritat GPU↔CPU, que ara inclou les imperfeccions, és de 1,55 %.

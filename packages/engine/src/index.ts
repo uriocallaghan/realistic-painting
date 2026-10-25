@@ -4,7 +4,20 @@ export { Persistence, StorageFullError } from './doc/Persistence';
 export type { DocumentSummary, TilePlanes } from './doc/Persistence';
 export { WebGpuBackend } from './gpu/webgpu/WebGpuBackend';
 export type { GpuBackend, GpuCapabilities, GpuDiagnostics, DiagnosticEvent } from './gpu/Backend';
-export { PALETTE, pigmentById, pigmentHex } from './pigment/palette';
+export { PALETTE, pigmentHex } from './pigment/palette';
+export {
+  PALETTES,
+  PALETTE_SOURCES,
+  ALL_PIGMENTS,
+  DEFAULT_PALETTE_ID,
+  paletteById,
+  customPigmentId,
+  paletteOfPigment,
+  pigmentById,
+  withEdits,
+  vary1,
+} from './pigment/palettes';
+export type { Palette, PaletteEdits } from './pigment/palettes';
 export type { Pigment } from './pigment/palette';
 export {
   kmLite,
@@ -24,6 +37,9 @@ export {
   SABLE_FLAT,
   PALETTE_KNIFE,
   DRY_BRUSH,
+  RIGGER,
+  BLENDER,
+  RAG,
   brushById,
   brushCapacity,
 } from './brush/presets';

@@ -1,7 +1,8 @@
 /**
  * The physical surface on the GPU.
  *
- * State textures (full canvas size):
+ * State textures (full canvas size, one array layer per paint layer; the
+ * simulation reads and writes only the active layer, `activeSlot`):
  *   paint     rgba16float  linear reflectance RGB of the paint film, A = coverage
  *   height    r32float     paint thickness in µm
  *   phys      rgba16float  wetness, viscosity, roughness, hiding power of the film
@@ -14,12 +15,21 @@
  */
 import type { CanvasSpec } from '@linseed/schema';
 import { TILE_SIZE } from '@linseed/schema';
-import type { CommandRecorder, GpuBackend, GpuTexture } from '../gpu/Backend';
+import type { CommandRecorder, GpuBackend, GpuBuffer, GpuTexture } from '../gpu/Backend';
 import { bytesPerPixel } from '../gpu/Backend';
 import type { Rect } from './Rect';
 import { clampRect } from './Rect';
 
 export const WINDOW_MAX = 1024;
+/** Paint layers a painting can hold (layers.wgsl MAX_LAYERS). */
+export const MAX_LAYERS = 8;
+
+/** One visible entry of the layer stack, bottom to top. */
+export interface StackEntry {
+  slot: number;
+  /** visibility × opacity, 0..1 */
+  weight: number;
+}
 
 export interface SubstratePreset {
   periodPx: number;
@@ -32,8 +42,33 @@ export const SUBSTRATE_PRESETS: Record<CanvasSpec['substratePreset'], SubstrateP
   'linen-fine': { periodPx: 4.5, gesso: 0.55, absorb: 0.35, reliefUm: 22 },
   'linen-medium': { periodPx: 6.5, gesso: 0.4, absorb: 0.4, reliefUm: 40 },
   'cotton-coarse': { periodPx: 9, gesso: 0.3, absorb: 0.5, reliefUm: 65 },
+  'jute-coarse': { periodPx: 12, gesso: 0.2, absorb: 0.55, reliefUm: 90 },
+  'oil-paper': { periodPx: 6, gesso: 1, absorb: 0.45, reliefUm: 14 },
   'panel-smooth': { periodPx: 6, gesso: 1, absorb: 0.2, reliefUm: 5 },
 };
+
+/** substrate.wgsl preset numbering. */
+export const SUBSTRATE_INDEX: Record<CanvasSpec['substratePreset'], number> = {
+  'linen-fine': 0,
+  'linen-medium': 1,
+  'cotton-coarse': 2,
+  'panel-smooth': 3,
+  'jute-coarse': 4,
+  'oil-paper': 5,
+};
+
+/** deposit.wgsl GROUND: the ground every film colour is computed over. */
+export const GROUND_REF: [number, number, number] = [0.82, 0.78, 0.7];
+
+/** Linear reflectance of an sRGB hex colour (the primed ground). */
+export function groundLinear(hex: string): [number, number, number] {
+  const n = parseInt(hex.replace('#', ''), 16);
+  const lin = (v: number) => {
+    const c = v / 255;
+    return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+  };
+  return [lin((n >> 16) & 255), lin((n >> 8) & 255), lin(n & 255)];
+}
 
 export class CanvasState {
   readonly width: number;
@@ -41,6 +76,10 @@ export class CanvasState {
   readonly windowSize: number;
   readonly tilesPerRow: number;
   readonly tileRows: number;
+  /** Array layers allocated for paint layers (slots); grows on demand. */
+  capacity: number;
+  /** Slot the simulation, history snapshots and readbacks address. */
+  activeSlot = 0;
   paint: GpuTexture;
   height_: GpuTexture;
   phys: GpuTexture;
@@ -49,40 +88,33 @@ export class CanvasState {
   readonly winPaint: GpuTexture;
   readonly winHeight: GpuTexture;
   readonly winPhys: GpuTexture;
+  /** layers.wgsl LayerStack: what the renderer and the relief composite. */
+  readonly stackUniform: GpuBuffer;
+  private readonly stackData = new ArrayBuffer(80);
   /** Bumped whenever state textures are replaced so bind groups can be rebuilt. */
   generation = 0;
 
   constructor(
     private readonly backend: GpuBackend,
     public spec: CanvasSpec,
+    capacity = 1,
   ) {
+    this.capacity = capacity;
     this.width = spec.width;
     this.height = spec.height;
     this.windowSize = Math.min(WINDOW_MAX, Math.max(spec.width, spec.height));
     this.tilesPerRow = Math.ceil(spec.width / TILE_SIZE);
     this.tileRows = Math.ceil(spec.height / TILE_SIZE);
-    const state = { storage: true, sampled: true, copySrc: true, copyDst: true };
-    this.paint = backend.createTexture({
-      label: 'paint',
-      width: this.width,
-      height: this.height,
-      format: 'rgba16float',
-      usage: state,
+    const planes = this.createPlanes(capacity);
+    this.paint = planes.paint;
+    this.height_ = planes.height;
+    this.phys = planes.phys;
+    this.stackUniform = backend.createBuffer({
+      label: 'layer-stack',
+      size: 80,
+      usage: { uniform: true, copyDst: true },
     });
-    this.height_ = backend.createTexture({
-      label: 'height',
-      width: this.width,
-      height: this.height,
-      format: 'r32float',
-      usage: state,
-    });
-    this.phys = backend.createTexture({
-      label: 'phys',
-      width: this.width,
-      height: this.height,
-      format: 'rgba16float',
-      usage: state,
-    });
+    this.setStack([{ slot: 0, weight: 1 }]);
     this.substrate = backend.createTexture({
       label: 'substrate',
       width: this.width,
@@ -121,6 +153,96 @@ export class CanvasState {
     });
   }
 
+  private createPlanes(layers: number): {
+    paint: GpuTexture;
+    height: GpuTexture;
+    phys: GpuTexture;
+  } {
+    const usage = { storage: true, sampled: true, copySrc: true, copyDst: true };
+    const make = (label: string, format: 'rgba16float' | 'r32float') =>
+      this.backend.createTexture({
+        label,
+        width: this.width,
+        height: this.height,
+        format,
+        usage,
+        layers,
+      });
+    return {
+      paint: make('paint', 'rgba16float'),
+      height: make('height', 'r32float'),
+      phys: make('phys', 'rgba16float'),
+    };
+  }
+
+  /** Make room for `capacity` layers, keeping the content of existing slots. */
+  grow(capacity: number): void {
+    if (capacity <= this.capacity) return;
+    const next = this.createPlanes(capacity);
+    const old = { paint: this.paint, height: this.height_, phys: this.phys };
+    const rec = this.backend.beginCommands('grow-layers');
+    for (let l = 0; l < this.capacity; l++) {
+      rec.copyTextureToTexture(this.paint, 0, 0, next.paint, 0, 0, this.width, this.height, l, l);
+      rec.copyTextureToTexture(
+        this.height_,
+        0,
+        0,
+        next.height,
+        0,
+        0,
+        this.width,
+        this.height,
+        l,
+        l,
+      );
+      rec.copyTextureToTexture(this.phys, 0, 0, next.phys, 0, 0, this.width, this.height, l, l);
+    }
+    void rec.submit().then(() => {
+      old.paint.destroy();
+      old.height.destroy();
+      old.phys.destroy();
+    });
+    this.paint = next.paint;
+    this.height_ = next.height;
+    this.phys = next.phys;
+    this.capacity = capacity;
+    this.generation++;
+  }
+
+  /** Zero one slot (a new or reused layer). */
+  clearSlot(slot: number): void {
+    const rows = Math.min(this.height, 128);
+    const zero = new Uint8Array(this.width * 8 * rows);
+    for (let y = 0; y < this.height; y += rows) {
+      const h = Math.min(rows, this.height - y);
+      this.backend.writeTexture(this.paint, 0, y, this.width, h, zero, this.width * 8, slot);
+      this.backend.writeTexture(this.height_, 0, y, this.width, h, zero, this.width * 4, slot);
+      this.backend.writeTexture(this.phys, 0, y, this.width, h, zero, this.width * 8, slot);
+    }
+  }
+
+  /** Which slots are composited, in order, and how strongly. */
+  setStack(entries: readonly StackEntry[]): void {
+    const n = Math.min(entries.length, MAX_LAYERS);
+    const u = new Uint32Array(this.stackData, 0, 12);
+    const f = new Float32Array(this.stackData, 48, 8);
+    u.fill(0);
+    f.fill(0);
+    u[0] = n;
+    for (let i = 0; i < n; i++) {
+      u[4 + i] = entries[i]!.slot;
+      f[i] = Math.min(1, Math.max(0, entries[i]!.weight));
+    }
+    this.backend.writeBuffer(this.stackUniform, 0, new Uint8Array(this.stackData));
+  }
+
+  /** Point the simulation at another slot. */
+  setActiveSlot(slot: number): void {
+    if (slot === this.activeSlot) return;
+    this.activeSlot = slot;
+    this.generation++;
+  }
+
   get tileCount(): number {
     return this.tilesPerRow * this.tileRows;
   }
@@ -130,7 +252,10 @@ export class CanvasState {
     const px = this.width * this.height;
     const win = this.windowSize * this.windowSize;
     return (
-      px * (bytesPerPixel.rgba16float * 3 + bytesPerPixel.r32float + bytesPerPixel.rgba8unorm) +
+      px *
+        (this.capacity * (bytesPerPixel.rgba16float * 2 + bytesPerPixel.r32float) +
+          bytesPerPixel.rgba16float +
+          bytesPerPixel.rgba8unorm) +
       win * (bytesPerPixel.rgba16float * 2 + bytesPerPixel.r32float)
     );
   }
@@ -141,7 +266,7 @@ export class CanvasState {
     return { x: c.x, y: c.y, w: Math.min(c.w, this.windowSize), h: Math.min(c.h, this.windowSize) };
   }
 
-  /** Copy `rect` of the state textures into the window at (0,0). */
+  /** Copy `rect` of the active (or given) slot into the window at (0,0). */
   snapshot(
     rec: CommandRecorder,
     rect: Rect,
@@ -150,43 +275,28 @@ export class CanvasState {
       height: true,
       phys: true,
     },
+    slot = this.activeSlot,
   ): void {
     if (rect.w <= 0 || rect.h <= 0) return;
+    const { x, y, w, h } = rect;
     if (planes.paint)
-      rec.copyTextureToTexture(this.paint, rect.x, rect.y, this.winPaint, 0, 0, rect.w, rect.h);
+      rec.copyTextureToTexture(this.paint, x, y, this.winPaint, 0, 0, w, h, slot, 0);
     if (planes.height)
-      rec.copyTextureToTexture(this.height_, rect.x, rect.y, this.winHeight, 0, 0, rect.w, rect.h);
-    if (planes.phys)
-      rec.copyTextureToTexture(this.phys, rect.x, rect.y, this.winPhys, 0, 0, rect.w, rect.h);
+      rec.copyTextureToTexture(this.height_, x, y, this.winHeight, 0, 0, w, h, slot, 0);
+    if (planes.phys) rec.copyTextureToTexture(this.phys, x, y, this.winPhys, 0, 0, w, h, slot, 0);
   }
 
-  /** Replace the state textures with fresh (zeroed) ones. */
-  clear(): void {
+  /** Replace the state textures with fresh (zeroed) ones holding `capacity` layers. */
+  clear(capacity = this.capacity): void {
     this.paint.destroy();
     this.height_.destroy();
     this.phys.destroy();
-    const state = { storage: true, sampled: true, copySrc: true, copyDst: true };
-    this.paint = this.backend.createTexture({
-      label: 'paint',
-      width: this.width,
-      height: this.height,
-      format: 'rgba16float',
-      usage: state,
-    });
-    this.height_ = this.backend.createTexture({
-      label: 'height',
-      width: this.width,
-      height: this.height,
-      format: 'r32float',
-      usage: state,
-    });
-    this.phys = this.backend.createTexture({
-      label: 'phys',
-      width: this.width,
-      height: this.height,
-      format: 'rgba16float',
-      usage: state,
-    });
+    const planes = this.createPlanes(capacity);
+    this.paint = planes.paint;
+    this.height_ = planes.height;
+    this.phys = planes.phys;
+    this.capacity = capacity;
+    this.activeSlot = 0;
     this.generation++;
   }
 
@@ -212,5 +322,6 @@ export class CanvasState {
       this.winPhys,
     ])
       t.destroy();
+    this.stackUniform.destroy();
   }
 }

@@ -2,7 +2,7 @@
  * Studio renderer. Draws the physical surface through the view transform with
  * a rotatable key light, a fill light and relief-occluded ambient light.
  */
-import type { StudioLight } from '@linseed/schema';
+import type { StudioLight, StudioLightInput } from '@linseed/schema';
 import type {
   BindGroup,
   CommandRecorder,
@@ -16,7 +16,8 @@ import type {
 } from '../gpu/Backend';
 import { composeShader } from '../gpu/ShaderCatalog';
 import { lightDirection } from './light';
-import type { CanvasState } from '../canvas/CanvasState';
+import { IMPASTO_GAIN } from '../stroke/constants';
+import { GROUND_REF, type CanvasState } from '../canvas/CanvasState';
 
 export type ViewMode = 'rendered' | 'height' | 'pigment' | 'wetness' | 'normals';
 const VIEW_MODE_INDEX: Record<ViewMode, number> = {
@@ -41,12 +42,17 @@ export interface RenderOptions {
   width: number;
   height: number;
   view: ViewTransform;
-  light: StudioLight;
+  light: StudioLightInput;
   mode: ViewMode;
   exposure: number;
   background: [number, number, number];
+  /** Linear colour of the primed ground (default: white-primed linen). */
+  ground?: [number, number, number];
+  /** Optical scattering length of a paint film, µm (SimParams.scatterLen). */
+  scatterLen?: number;
   timingLabel?: string;
 }
+
 
 export function invertView(v: ViewTransform): {
   a: number;
@@ -86,7 +92,7 @@ export class Renderer {
   private readonly bindGroups = new Map<TextureFormat, BindGroup>();
   private boundGeneration = -1;
   private readonly uniform: GpuBuffer;
-  private readonly data = new ArrayBuffer(144);
+  private readonly data = new ArrayBuffer(176);
   private readonly f32 = new Float32Array(this.data);
   private readonly u32 = new Uint32Array(this.data);
   private readonly sampler: GpuSampler;
@@ -97,7 +103,7 @@ export class Renderer {
   ) {
     this.uniform = backend.createBuffer({
       label: 'render-uniforms',
-      size: 144,
+      size: 176,
       usage: { uniform: true, copyDst: true },
     });
     this.sampler = backend.createSampler({ label: 'linear', filter: 'linear' });
@@ -115,11 +121,12 @@ export class Renderer {
         bindings: [
           { binding: 0, kind: 'uniform' },
           { binding: 1, kind: 'sampler' },
-          { binding: 2, kind: 'texture', format: 'rgba16float' },
+          { binding: 2, kind: 'texture', format: 'rgba16float', array: true },
           { binding: 3, kind: 'texture', format: 'rgba16float' },
-          { binding: 4, kind: 'texture', format: 'rgba16float' },
+          { binding: 4, kind: 'texture', format: 'rgba16float', array: true },
           { binding: 5, kind: 'texture', format: 'rgba8unorm' },
-          { binding: 6, kind: 'texture', format: 'r32float' },
+          { binding: 6, kind: 'texture', format: 'r32float', array: true },
+          { binding: 7, kind: 'uniform' },
         ],
       });
       this.pipelines.set(format, p);
@@ -138,11 +145,12 @@ export class Renderer {
       bg = this.backend.createBindGroup(`bg-render-${format}`, this.pipelineFor(format), [
         { binding: 0, buffer: this.uniform },
         { binding: 1, sampler: this.sampler },
-        { binding: 2, texture: c.paint },
+        { binding: 2, texture: c.paint, array: true },
         { binding: 3, texture: c.shade },
-        { binding: 4, texture: c.phys },
+        { binding: 4, texture: c.phys, array: true },
         { binding: 5, texture: c.substrate },
-        { binding: 6, texture: c.height_ },
+        { binding: 6, texture: c.height_, array: true },
+        { binding: 7, buffer: c.stackUniform },
       ]);
       this.bindGroups.set(format, bg);
     }
@@ -150,7 +158,10 @@ export class Renderer {
   }
 
   /** Light direction in canvas space (the lamp is fixed to the studio, so it counter-rotates with the view). */
-  static lightDirection(light: StudioLight, viewRotation: number): [number, number, number] {
+  static lightDirection(
+    light: Pick<StudioLight, 'azimuth' | 'elevation'>,
+    viewRotation: number,
+  ): [number, number, number] {
     return lightDirection(light, viewRotation);
   }
 
@@ -164,12 +175,23 @@ export class Renderer {
     const l0 = Renderer.lightDirection(o.light, o.view.rotation);
     f.set([l0[0], l0[1], l0[2], o.light.intensity * 1.7], 20);
     const fill = Renderer.lightDirection(
-      { azimuth: o.light.azimuth + Math.PI * 0.85, elevation: Math.PI * 0.4, intensity: 1 },
+      { azimuth: o.light.azimuth + Math.PI * 0.85, elevation: Math.PI * 0.4 },
       o.view.rotation,
     );
     f.set([fill[0], fill[1], fill[2], o.light.intensity * 0.5], 24);
     this.u32.set([VIEW_MODE_INDEX[o.mode], 0, 0, 0], 28);
     f.set([o.background[0], o.background[1], o.background[2], o.exposure], 32);
+    f.set(
+      [
+        (o.light.depth ?? 1) * IMPASTO_GAIN,
+        o.light.gloss ?? 1,
+        o.light.ao ?? 1,
+        o.light.shadow ?? 1,
+      ],
+      36,
+    );
+    const g = o.ground ?? GROUND_REF;
+    f.set([g[0], g[1], g[2], o.scatterLen ?? 18], 40);
     this.backend.writeBuffer(this.uniform, 0, new Uint8Array(this.data));
     rec.render(
       o.target,
@@ -209,8 +231,9 @@ export class Renderer {
 
   /** Render the document 1:1 into an offscreen texture and read it back as RGBA8. */
   async renderToPixels(
-    light: StudioLight,
+    light: StudioLightInput,
     exposure: number,
+    surface: Pick<RenderOptions, 'ground' | 'scatterLen'> = {},
   ): Promise<{ width: number; height: number; data: Uint8ClampedArray }> {
     const w = this.canvas.width;
     const h = this.canvas.height;
@@ -232,6 +255,7 @@ export class Renderer {
       mode: 'rendered',
       exposure,
       background: [0, 0, 0],
+      ...surface,
     });
     await rec.submit();
     const px = await Renderer.readTexture(this.backend, tex);

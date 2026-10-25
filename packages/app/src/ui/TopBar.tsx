@@ -10,27 +10,41 @@ export function TopBar(p: {
   onRedo: () => void;
   onFit: () => void;
   onExport: () => void;
+  onDry: () => void;
   onMenu: () => void;
 }) {
   return (
     <div className="topbar" data-testid="topbar">
-      <div className="group">
+      <div className="group glass">
         <button
-          className="btn"
+          className="logo"
           onClick={p.onMenu}
           aria-label="Menu"
           aria-pressed={p.menuOpen}
           data-testid="menu-button"
         >
-          <Icons.menu />
+          <Icons.mark />
         </button>
-        <div className="title">
-          <b>{p.title}</b> · {p.strokes} {p.strokes === 1 ? 'stroke' : 'strokes'}
-        </div>
+        <button className="title" onClick={p.onMenu} aria-label="Paintings and settings">
+          <b>{p.title}</b>
+          <span>
+            {p.strokes} {p.strokes === 1 ? 'stroke' : 'strokes'}
+          </span>
+        </button>
       </div>
-      <div className="group">
+      <div className="group glass">
         <button
-          className="btn"
+          className="btn icon"
+          onClick={p.onDry}
+          aria-label="Let the paint dry"
+          title="Let the paint dry (a day passes)"
+          data-testid="dry"
+        >
+          <Icons.dry />
+        </button>
+        <span className="divider hide-phone" />
+        <button
+          className="btn icon"
           onClick={p.onUndo}
           disabled={!p.canUndo}
           aria-label="Undo"
@@ -39,7 +53,7 @@ export function TopBar(p: {
           <Icons.undo />
         </button>
         <button
-          className="btn"
+          className="btn icon"
           onClick={p.onRedo}
           disabled={!p.canRedo}
           aria-label="Redo"
@@ -47,10 +61,16 @@ export function TopBar(p: {
         >
           <Icons.redo />
         </button>
-        <button className="btn" onClick={p.onFit} aria-label="Fit canvas to screen">
+        <span className="divider hide-phone" />
+        <button className="btn icon hide-phone" onClick={p.onFit} aria-label="Fit canvas to screen">
           <Icons.fit />
         </button>
-        <button className="btn" onClick={p.onExport} aria-label="Export PNG" data-testid="export">
+        <button
+          className="btn icon"
+          onClick={p.onExport}
+          aria-label="Export PNG"
+          data-testid="export"
+        >
           <Icons.export />
         </button>
       </div>

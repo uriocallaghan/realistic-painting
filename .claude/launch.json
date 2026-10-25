@@ -1,0 +1,17 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "linseed-preview",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": ["run", "preview"],
+      "port": 4173
+    },
+    {
+      "name": "linseed-preview-4174",
+      "runtimeExecutable": "sh",
+      "runtimeArgs": ["-c", "cd packages/app && npx vite preview --port 4174 --strictPort"],
+      "port": 4174
+    }
+  ]
+}

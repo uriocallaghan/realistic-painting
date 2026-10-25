@@ -75,7 +75,7 @@ export function makeScenes(width: number, height: number): LabScene[] {
       label: 'Wet on dry: same cross after drying',
       strokes: [
         { load: red, size: 40, samples: horizontal(cy, cx - L, cx + L) },
-        { load: white, size: 30, samples: vertical(cx, cy - L, cy + L), dryBefore: 3600 },
+        { load: white, size: 30, samples: vertical(cx, cy - L, cy + L), dryBefore: 86400 },
       ],
     },
     {
@@ -87,7 +87,7 @@ export function makeScenes(width: number, height: number): LabScene[] {
           load: glaze,
           size: 36,
           samples: horizontal(cy + 6, cx - L * 0.8, cx + L * 0.8),
-          dryBefore: 3600,
+          dryBefore: 86400,
         },
       ],
     },

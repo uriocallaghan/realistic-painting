@@ -9,6 +9,8 @@
 @group(0) @binding(2) var physR: texture_2d<f32>;
 @group(0) @binding(3) var physW: texture_storage_2d<rgba16float, write>;
 
+const DRY_ROUGHEN: f32 = 0.1;
+
 @compute @workgroup_size(8, 8, 1)
 fn main(@builtin(global_invocation_id) gid: vec3u) {
   let lp = vec2i(gid.xy);
@@ -22,6 +24,8 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
   let tau = U.params3.x * (0.5 + h / 80.0);
   let wet = phys.x * exp(-dt / max(tau, 1.0));
   let dried = phys.x - wet;
-  let rough = mix(phys.z, 0.45, clamp(dried * 2.0, 0.0, 1.0));
+  // Oxidising oil loses some sheen but keeps the tool's finish: knife
+  // plateaus stay the glossiest passages of a dry painting.
+  let rough = min(phys.z + DRY_ROUGHEN * dried, 1.0);
   textureStore(physW, p, vec4f(wet, mix(0.92, 0.28, wet), rough, phys.w));
 }

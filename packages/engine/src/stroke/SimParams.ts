@@ -10,7 +10,7 @@ export interface SimParams {
   displaceGain: number;
   /** Multiplier on wet-on-wet pigment diffusion. */
   mixGain: number;
-  /** Drying time constant for a thin film, seconds of document time. */
+  /** Drying time constant for a thin film, seconds of document time. Oil stays workable for tens of minutes. */
   wetTau: number;
   /** Levelling (self-smoothing) of very wet paint, 0..1. */
   leveling: number;
@@ -28,7 +28,7 @@ export const DEFAULT_SIM_PARAMS: SimParams = {
   grooveCap: 120,
   displaceGain: 0.8,
   mixGain: 0.15,
-  wetTau: 150,
+  wetTau: 1200,
   leveling: 0.12,
   spacing: 0.75,
   maxSubstepsPerFrame: 96,

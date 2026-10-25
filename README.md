@@ -24,6 +24,8 @@ Devices without a WebGPU adapter get a clear compatibility screen. The engine is
 
 Apple Pencil paints; one finger navigates once a Pencil has been seen (toggle “Finger painting” in the menu); two fingers pan, zoom and rotate the canvas.
 
+Eleven tools: eight brushes, a rigger, the palette knife, a clean blender and a rag (the oil painter's eraser: it lifts wet paint). The tool picker shows each one by a real mark it made (`npm run previews` regenerates them). The dock holds the tool, the paint on the brush, every colour of the active palette and the palette picker. Tap a colour to load it; tap **+** and then a colour (or long-press a colour) to carry a second colour on the same brush. The left rail sets brush size and how much paint is on the brush. The drop-with-tick button lets the painting dry (a day passes) so you can paint the next layer over it. The lamp-over-ridges button opens **Light & surface**: the studio lamp, five looks (Studio, Raking, Window, Varnish, Flat) and sliders for impasto depth, gloss, cast shadows, occlusion and canvas texture — like Rebelle's Visual Settings, plus a movable light. The button on the right edge opens the **Layers & Canvas** drawer: up to eight paint layers (wet paint only mixes within its layer; thin layers glaze the ones below), and the ground — texture, primer colour, hand-primed imperfections and the format of a new painting.
+
 ## Developer quick start
 
 ```bash
@@ -59,11 +61,11 @@ The engine package must not import React or anything from the app; ESLint enforc
 
 The site is a static build of `packages/app` published to Netlify. `netlify.toml` already defines the build command (`npm ci && npm run build`), the publish directory (`packages/app/dist`), the SPA fallback and the no-cache headers for `sw.js` and the manifest. Linking this GitHub repository to the Netlify site in the Netlify UI (**Project configuration → Link repository**) turns on automatic production deploys from `main` and Deploy Previews for every pull request, each with its own URL you can open on an iPad.
 
-**Deployment status (2026-10-21):** the Netlify project `linseed` exists (team `oriolocallaghan`). The first production deploy is triggered by linking this repository in the Netlify UI; the cloud session that built the code could not upload a deploy itself because its network policy blocks Netlify's deploy endpoint. Until the link is made, the URL above serves Netlify's placeholder page.
+**Deployment status (2026-10-25):** https://linseed.netlify.app serves the current build, deployed from a local checkout. Linking the repository in the Netlify UI is still needed for automatic deploys on push.
 
 ## What has — and has not — been verified
 
-Everything in this repository was built and validated in a cloud container **without a WebGPU adapter**: the shaders pass naga validation and translate to MSL, the CPU reference models pass their unit tests, and the PWA shell passes Playwright on desktop, iPhone and iPad viewports. **The painting itself has not been seen running on a real GPU or on an iOS device yet.** The first thing to do on a Mac or an iPad is to follow [docs/DEVICE-TESTING.md](docs/DEVICE-TESTING.md) and report what the milestone stroke looks like and how fast it runs. Do not read any performance claim in this repo as measured until `bench-results/` contains a file from real hardware.
+Since v0.5.0 the engine has run on a real GPU (Apple Metal, Chrome on a Mac): the realism audit and its measurements are in [docs/AUDITORIA-REALISME.md](docs/AUDITORIA-REALISME.md). **It has still not been seen on an iPhone or iPad.** The first thing to do on a Mac or an iPad is to follow [docs/DEVICE-TESTING.md](docs/DEVICE-TESTING.md) and report what the milestone stroke looks like and how fast it runs. Do not read any performance claim in this repo as measured until `bench-results/` contains a file from real hardware.
 
 ## Documentation
 
@@ -71,6 +73,7 @@ Everything in this repository was built and validated in a cloud container **wit
 - [docs/RESEARCH-JOURNAL.md](docs/RESEARCH-JOURNAL.md) — what was researched, parameter choices, what is still unvalidated
 - [docs/ROADMAP.md](docs/ROADMAP.md) — the five phases and what is done, partial or deferred
 - [docs/DEVICE-TESTING.md](docs/DEVICE-TESTING.md) — how to test on iPad / iPhone / Mac and what to report
+- [docs/AUDITORIA-REALISME.md](docs/AUDITORIA-REALISME.md) — internal realism audit (brushes, paint load, renderer), with before/after measurements
 - [CHANGELOG.md](CHANGELOG.md)
 
 ## Licence

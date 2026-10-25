@@ -2,9 +2,11 @@ import { useEffect, useRef, useState } from 'react';
 import type { Engine } from '@linseed/engine';
 
 /** A small lamp you drag around the canvas: angle = azimuth, distance from the centre = how raking the light is. */
-export function LightDial({ engine }: { engine: Engine }) {
+export function LightDial({ engine, onChange }: { engine: Engine; onChange?: () => void }) {
   const ref = useRef<HTMLDivElement>(null);
   const [, tick] = useState(0);
+  const onChangeRef = useRef(onChange);
+  onChangeRef.current = onChange;
 
   useEffect(() => {
     const el = ref.current;
@@ -22,6 +24,7 @@ export function LightDial({ engine }: { engine: Engine }) {
       const elevation = Math.PI / 2 - d * (Math.PI / 2 - 0.1);
       engine.setLight({ azimuth, elevation });
       tick((n) => n + 1);
+      onChangeRef.current?.();
     };
     const down = (e: PointerEvent) => {
       dragging = true;

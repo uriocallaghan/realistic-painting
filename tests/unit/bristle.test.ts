@@ -113,6 +113,7 @@ describe('paint transport (CPU twin of bristle_load.wgsl)', () => {
   };
   const fresh = (): LoadState => ({
     load: CAP * 0.92,
+    loadMax: CAP * 0.92,
     pigment: [0.9, 0.7, 0.1],
     hiding: 1.6,
     tipMass: CAP * 0.08,
@@ -136,6 +137,29 @@ describe('paint transport (CPU twin of bristle_load.wgsl)', () => {
     expect(st.load).toBeLessThan(CAP * 0.02);
     const mean = (a: number[]) => a.reduce((x, y) => x + y, 0) / a.length;
     expect(mean(late)).toBeLessThan(mean(early) * 0.1);
+  });
+
+  it('a full brush paints a long stroke and runs dry gradually, not all at once', () => {
+    // A loaded reservoir (9× the tip capacity, as the hog presets carry) at
+    // moderate force, 0.75 px per substep.
+    const res = CAP * HOG_FLAT.reservoir;
+    const st: LoadState = { ...fresh(), load: res, loadMax: res };
+    const perPx: number[] = [];
+    let acc = 0;
+    for (let i = 0; i < 6000; i++) {
+      acc += stepLoad(st, HOG_FLAT, CAP, 0.7, 0.75, dry, kmLite.mix).deposit;
+      if (i % 4 === 3) {
+        perPx.push(acc / 3);
+        acc = 0;
+      }
+    }
+    const peak = Math.max(...perPx.slice(0, 50));
+    // Distance (px) until the deposit falls below 30 % of the opening deposit.
+    const fadeAt = perPx.findIndex((d, i) => i > 10 && d < peak * 0.3) * 3;
+    expect(fadeAt).toBeGreaterThan(1000);
+    // And it fades over a long tail: from 70 % to 30 % takes hundreds of px.
+    const at70 = perPx.findIndex((d, i) => i > 10 && d < peak * 0.7) * 3;
+    expect(fadeAt - at70).toBeGreaterThan(250);
   });
 
   it('a dirty tip: crossing wet blue turns the tip bluish within a few px, while the reservoir stays clean', () => {

@@ -2,6 +2,75 @@
 
 All notable changes to Linseed are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [0.8.0] — 2026-10-26
+
+### Added
+
+- **Paint layers** (up to 8). Wet paint mixes and is picked up only within its own layer, so a new layer never muddies the colours below; the brush still reads the relief. Layers composite optically: a thin film glazes what is beneath it (it acts as a filter), thick opaque paint covers it, and the relief of every visible layer stacks. Show/hide, opacity, rename, reorder, merge down (keeps the picture as seen) and delete. Undo works on any layer, even when another one is active. Each layer is one slice of 2D-array textures on the GPU (`GpuTexture.layers`); tiles are saved per layer (older paintings load as a single "Layer 1").
+- **Right-hand drawer** (button on the right edge) with two tabs: **Layers** and **Canvas**.
+- **Canvas settings**: six textures with visual previews (fine, medium linen, coarse cotton, new **jute** and **oil paper**, smooth panel), ten primer colours (white gesso to toned imprimaturas — ochre, sienna, umber, grey, blue grey — and black gesso) plus any colour, **imperfections** of a hand-primed ground (gesso brush ridges, thicker threads, uneven priming, specks), and **format**: square, 4:5, 3:4, 2:3, A paper, 9:16, portrait or landscape, 1536–4096 px, for a new painting.
+
+### Changed
+
+- The renderer composites layers over a ground colour that is now a setting; the relief, occlusion and cast shadows use the height of the whole visible stack (`shade.w`).
+- Drying runs on every wet layer, not only the active one.
+
+## [0.7.0] — 2026-10-26
+
+### Added
+
+- **Light & surface panel** (dock button with a lamp over ridged paint), modelled on Rebelle 8's Visual Settings and going further: five looks (Studio, Raking, Window, Varnish, Flat), the lamp dial plus height and brightness, **Impasto** depth (0–300 %), **Gloss**, cast **Shadows**, **Occlusion** and canvas **Texture**, plus a relief on/off switch. Stored per painting (`StudioLight.depth/gloss/ao/shadow/weave`, defaulting to 1 for older paintings). Docked to the right on iPad and Mac so the painting stays visible; a bottom sheet on iPhone.
+- **Per-tool finish**: each tool leaves its own surface roughness (`BrushPreset.finish`): glossy knife plateaus, satin hog marks, a matte dry-brush scumble. Drying dulls the film a little but keeps the difference.
+- Research notes on real brush marks and on how other painting apps expose relief: [docs/research/brush-marks.md](docs/research/brush-marks.md).
+
+### Changed
+
+- **Deeper impasto by default**: relief is lit with a visual height gain (`IMPASTO_GAIN` 3.5) — strokes keep their true thickness, but read at arm's length under a raking lamp.
+- **Much bigger brushes**: hog flats to 320 px, knife and fan to 360 px, rag to 600 px (≈ 5–9 cm on the default canvas). Past a per-tool `hairSize` a brush gains hairs (up to 256) and each hair's footprint widens, so wide strokes stay continuous with fine striations; paint per hair shrinks so the film stays as thick. Substep spacing grows with the hair footprint.
+
+### Fixed
+
+- **Regular "ladder" bars across palette-knife strokes** (and fainter ones in every brush), one every simulation batch: hairs now read the canvas where the brush meets it — at the front of the footprint — instead of under themselves, where their own fresh paint lay (packed into the splat's bristle field, `packBristleLead`); wet-paint displacement and compression are proportional to how long each pixel was actually under the brush, not to the whole batch.
+- A flat or knife no longer stamps a sideways line at the start of a stroke: without a stylus azimuth it takes its orientation from the first movement.
+- The sheet header no longer collapses when its content is long.
+
+## [0.6.0] — 2026-10-25
+
+### Fixed
+
+- **Dark blotches where paint piles up.** Pickup is now mass-conserving across a batch (`contactOverlap`), wet displacement no longer gathers more paint than exists, wetness is clamped, the film has a 3 mm ceiling and non-finite values never reach the canvas. Scrubbing one spot used to grow the film to millions of µm; it now settles at 190–380 µm. A loaded tip on a thick wet film slides instead of stacking (`WET_SLIDE_UM`).
+- **Plastic-looking paint.** Satin roughness with pigment micro-grain, a dimmer and softer studio reflection, wrap lighting for light scattered inside the film, softer and lighter relief shadows, gentler ambient occlusion.
+
+### Added
+
+- Three tools: **Rigger**, **Blender** (clean brush that fuses wet colours) and **Rag** (lifts wet paint, leaves dry layers). `loadsPaint` preset flag.
+- **Visual tool picker**: every tool is shown by a real mark it painted (`npm run previews` renders them with the CPU twin); no text. The dock shows the active tool's mark.
+
+## [0.5.0] — 2026-10-25
+
+First run on real GPU hardware (Apple Metal). Internal realism audit in [docs/AUDITORIA-REALISME.md](docs/AUDITORIA-REALISME.md).
+
+### Added
+
+- **Palettes**: nine named palettes — Studio Oils (17 classic oil colours) plus Riso, Quiet Room, Riviera, Signal, Sapphire Flame, Deep Energy, Majorelle and Orchard, built from reference swatches with every colour moved 1 % per channel. Physical properties (hiding, strength) derived from the colour. Old paintings keep their pigment ids.
+- **New studio UI** (design reference: bencho.dev): black glass, pill controls, Inter, spring motion, touch-first. Dock with brush, loaded paint, every colour of the active palette, a + for the second colour (or long-press a colour), palette picker that shows all palettes and all colours at once, and studio light. Left rail with drag sliders for size and paint load. Two-row dock and bottom sheets on iPhone.
+- **Let it dry** button: advances document time by a day, for painting in layers.
+- Hair clumping (`clump`) and lateral wander (`wander`) per brush; the palette knife is dragged at an angle.
+- Studio environment reflection with Fresnel (wet oil glints on ridges, dry film is satin).
+
+### Fixed
+
+- **Brushes ran out of paint after ~1/3 of a long stroke.** Separate reservoir per brush; capillary flow and tip film follow the hair's saturation, so a full brush paints the whole canvas and thins out gradually into dry brush, while a light dip lays thin glazes.
+- Colour fidelity: lighting is calibrated so a flat film shows exactly its colour; the ACES tonemap (which turned cadmium yellow lemon and washed everything out) is replaced by a hue-preserving shoulder.
+- Palette knife laid ~4 µm; it now lays 150–300 µm slabs.
+- A long jump of document time did not dry the paint (`tickDrying` compared against the end of the interval).
+
+### Changed
+
+- Oil stays wet for tens of minutes (`wetTau` 150 s → 1200 s).
+- White-primed linen ground (lighter), near-black studio surround, default light at 41°.
+- Sharper relief normals (central differences blended with Sobel).
+
 ## [0.4.0] — 2026-10-21
 
 ### Added

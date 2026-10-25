@@ -1,17 +1,29 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import type { Engine, Persistence, ViewMode, ViewTransform } from '@linseed/engine';
-import { BRUSHES, brushById } from '@linseed/engine';
+import {
+  BRUSHES,
+  DEFAULT_PALETTE_ID,
+  PALETTES,
+  brushById,
+  customPigmentId,
+  paletteById,
+  withEdits,
+} from '@linseed/engine';
+import type { PaletteEdits } from '@linseed/engine';
+import { pigmentHex } from '@linseed/engine';
 import type { BrushLoad } from '@linseed/schema';
 import { PointerCapture } from '../input/PointerCapture';
 import { TopBar } from './TopBar';
 import { Dock, type InspectorKind } from './Dock';
 import { Inspector } from './Inspector';
-import { LightDial } from './LightDial';
+import { Rail } from './Rail';
 import { Menu, type NewPaintingSpec } from './Menu';
 import { Lab } from '../lab/Lab';
 import { exportPng } from './exportPng';
 import { BrushCursor } from './BrushCursor';
 import { Diagnostics } from './Diagnostics';
+import { ColourPicker } from './ColourPicker';
+import { SidePanel, type CanvasFormat } from './SidePanel';
 import { paintStroke, playScene, sceneById } from '../lab/scenes';
 
 export interface BrushState {
@@ -21,6 +33,11 @@ export interface BrushState {
 }
 
 const BRUSH_KEY = 'linseed.brush.v1';
+const PALETTE_KEY = 'linseed.palette.v1';
+/** Colours the painter changed, per palette: { paletteId: { slot: '#rrggbb' } }. */
+const EDITS_KEY = 'linseed.paletteEdits.v1';
+/** "Let it dry" advances document time by a day: oil is touch-dry overnight. */
+const DRY_SECONDS = 86400;
 const PENCIL_KEY = 'linseed.pencilSeen';
 const FINGER_KEY = 'linseed.fingerPaints';
 const DPR_CAP = 2;
@@ -69,6 +86,36 @@ export function Studio({
   const [brush, setBrushState] = useState<BrushState>(loadBrush);
   const brushRef = useRef(brush);
   const [inspector, setInspector] = useState<InspectorKind | null>(null);
+  /** Right-hand drawer with layers and the sheet settings. */
+  const [sideOpen, setSideOpen] = useState(false);
+  const [paletteId, setPaletteIdState] = useState<string>(() => {
+    try {
+      const id = localStorage.getItem(PALETTE_KEY);
+      if (id && PALETTES.some((p) => p.id === id)) return id;
+    } catch {
+      /* ignore */
+    }
+    return DEFAULT_PALETTE_ID;
+  });
+  const [edits, setEditsState] = useState<Record<string, PaletteEdits>>(() => {
+    try {
+      return JSON.parse(localStorage.getItem(EDITS_KEY) ?? '{}') as Record<string, PaletteEdits>;
+    } catch {
+      return {};
+    }
+  });
+  const palettes = useMemo(() => PALETTES.map((p) => withEdits(p, edits[p.id])), [edits]);
+  const palette = useMemo(
+    () => withEdits(paletteById(paletteId), edits[paletteId]),
+    [paletteId, edits],
+  );
+  /** Slot of the active palette open in the colour picker. */
+  const [editing, setEditing] = useState<number | null>(null);
+  const [mix, setMix] = useState(false);
+  const lastPaintBrush = useRef(brush.brushId);
+  useEffect(() => {
+    if (brushById(brush.brushId).loadsPaint) lastPaintBrush.current = brush.brushId;
+  }, [brush.brushId]);
   const [menuOpen, setMenuOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [, bump] = useState(0);
@@ -111,6 +158,71 @@ export function Studio({
       return v;
     });
   }, []);
+
+  const setPalette = useCallback((id: string) => {
+    setPaletteIdState(id);
+    setEditing(null);
+    try {
+      localStorage.setItem(PALETTE_KEY, id);
+    } catch {
+      /* ignore */
+    }
+  }, []);
+
+  /** Repaint one slot of the active palette (null puts the original back) and load it. */
+  const setSlotColour = useCallback(
+    (slot: number, hex: string | null) => {
+      setEditsState((all) => {
+        const mine = { ...all[paletteId] };
+        if (hex) mine[slot] = hex.toLowerCase();
+        else delete mine[slot];
+        const next = { ...all, [paletteId]: mine };
+        try {
+          localStorage.setItem(EDITS_KEY, JSON.stringify(next));
+        } catch {
+          /* ignore */
+        }
+        return next;
+      });
+      const id = hex ? customPigmentId(hex) : paletteById(paletteId).pigments[slot]!.id;
+      setBrush((b) => ({
+        ...b,
+        load: {
+          ...b.load,
+          primary: id,
+          secondary: b.load.secondary === id ? null : b.load.secondary,
+        },
+      }));
+    },
+    [paletteId, setBrush],
+  );
+
+  /** Tap a colour: load it alone. As the second colour (after +, or long-press): add it beside the first. */
+  const pickColour = useCallback(
+    (id: string, asSecond: boolean) => {
+      setMix(false);
+      setInspector(null);
+      setBrush((cur) => {
+        // Picking a colour with a clean tool (blender, rag) goes back to the last painting brush.
+        let b = cur;
+        if (!brushById(cur.brushId).loadsPaint) {
+          const back = brushById(lastPaintBrush.current);
+          b = {
+            ...cur,
+            brushId: back.id,
+            size: Math.min(back.sizeRange[1], Math.max(back.sizeRange[0], cur.size)),
+          };
+        }
+        if (asSecond) {
+          if (id === b.load.primary) return b;
+          const secondary = b.load.secondary === id ? null : id;
+          return { ...b, load: { ...b.load, secondary } };
+        }
+        return { ...b, load: { ...b.load, primary: id, secondary: null } };
+      });
+    },
+    [setBrush],
+  );
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -276,6 +388,7 @@ export function Studio({
       onStrokeBegin: (s) => {
         setInspector(null);
         setMenuOpen(false);
+        setEditing(null);
         const b = brushRef.current;
         engine.beginStroke({ brushId: b.brushId, size: b.size, load: b.load }, s);
       },
@@ -294,6 +407,7 @@ export function Studio({
       onTap: (sx, sy) => {
         setInspector(null);
         setMenuOpen(false);
+        setEditing(null);
         setProbeAt([sx, sy]);
       },
       onTwoFingerTap: () => engine.undo(),
@@ -354,6 +468,8 @@ export function Studio({
   // ---- keyboard
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      // Typing in a text field (painting title, hex colour) is not a shortcut.
+      if (e.target instanceof HTMLInputElement && e.target.type === 'text') return;
       const meta = e.metaKey || e.ctrlKey;
       if (meta && e.key.toLowerCase() === 'z') {
         e.preventDefault();
@@ -373,7 +489,8 @@ export function Studio({
       else if (e.key === 'Escape') {
         setInspector(null);
         setMenuOpen(false);
-      } else if (/^[1-8]$/.test(e.key) && !meta && !(e.target instanceof HTMLInputElement)) {
+        setEditing(null);
+      } else if (/^[1-9]$/.test(e.key) && !meta && !(e.target instanceof HTMLInputElement)) {
         const b = BRUSHES[parseInt(e.key, 10) - 1];
         if (b)
           setBrush((cur) => ({
@@ -439,6 +556,21 @@ export function Studio({
     [engine, fitView, showToast],
   );
 
+  const onNewCanvas = useCallback(
+    async (f: CanvasFormat) => {
+      await engine.newDocument({
+        width: f.width,
+        height: f.height,
+        substratePreset: f.substratePreset,
+        ground: f.ground,
+        imperfections: f.imperfections,
+      });
+      fitView();
+      showToast(`New ${f.width} × ${f.height} canvas`);
+    },
+    [engine, fitView, showToast],
+  );
+
   const onDelete = useCallback(
     async (id: string) => {
       const wasCurrent = id === engine.doc.id;
@@ -461,7 +593,15 @@ export function Studio({
     [engine, fitView, showToast],
   );
 
+  const onDry = useCallback(() => {
+    if (engine.isPainting) engine.endStroke();
+    engine.advanceTime(DRY_SECONDS);
+    void engine.saveNow();
+    showToast('The paint is dry. A day has passed.');
+  }, [engine, showToast]);
+
   const preset = useMemo(() => brushById(brush.brushId), [brush.brushId]);
+  const dprNow = Math.min(DPR_CAP, window.devicePixelRatio || 1);
 
   return (
     <div className="chrome">
@@ -474,9 +614,11 @@ export function Studio({
         onRedo={() => engine.redo()}
         onFit={fitView}
         onExport={onExport}
+        onDry={onDry}
         onMenu={() => {
           setMenuOpen((v) => !v);
           setInspector(null);
+          setEditing(null);
         }}
         menuOpen={menuOpen}
       />
@@ -501,30 +643,67 @@ export function Studio({
           onClose={() => setMenuOpen(false)}
         />
       )}
+      <Rail brush={brush} preset={preset} setBrush={setBrush} zoom={engine.view.scale / dprNow} />
       <Dock
         brush={brush}
         preset={preset}
+        palette={palette}
         active={inspector}
+        mix={mix}
         onPick={(k) => {
           setMenuOpen(false);
+          setEditing(null);
+          setMix(false);
           setInspector((cur) => (cur === k ? null : k));
+          // Light & surface docks on the right too.
+          if (k === 'light') setSideOpen(false);
         }}
-        onClean={() => {
-          setBrush((b) => ({ ...b, load: { ...b.load, secondary: null } }));
-          showToast('Brush cleaned');
+        onColour={pickColour}
+        onEdit={(slot) => {
+          setMenuOpen(false);
+          setInspector(null);
+          setMix(false);
+          setEditing((cur) => (cur === slot ? null : slot));
         }}
+        onMix={() => setMix((m) => !m)}
       />
+      {editing !== null && palette.pigments[editing] && (
+        <ColourPicker
+          key={`${palette.id}-${editing}`}
+          title={`${palette.name} · ${editing + 1}`}
+          value={pigmentHex(palette.pigments[editing]!)}
+          original={pigmentHex(paletteById(palette.id).pigments[editing]!)}
+          onChange={(hex) => setSlotColour(editing, hex)}
+          onReset={() => setSlotColour(editing, null)}
+          onClose={() => setEditing(null)}
+        />
+      )}
       {inspector && (
         <Inspector
           kind={inspector}
           brush={brush}
-          preset={preset}
+          palette={palette}
+          palettes={palettes}
           setBrush={setBrush}
+          setPalette={setPalette}
+          onMix={() => setMix(true)}
           engine={engine}
           onClose={() => setInspector(null)}
         />
       )}
-      <LightDial engine={engine} />
+      <SidePanel
+        engine={engine}
+        open={sideOpen}
+        onOpenChange={(open) => {
+          setSideOpen(open);
+          if (open) {
+            setMenuOpen(false);
+            setEditing(null);
+            setInspector((cur) => (cur === 'light' ? null : cur));
+          }
+        }}
+        onNewCanvas={onNewCanvas}
+      />
       <BrushCursor ref={cursorRef} />
       {diagOpen && (
         <div className="sheet diagsheet">

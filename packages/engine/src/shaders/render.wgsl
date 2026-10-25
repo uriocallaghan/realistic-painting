@@ -1,5 +1,7 @@
+// #include "layers.wgsl"
 // Studio renderer: a fullscreen triangle that maps screen pixels to canvas
-// pixels through the view transform and lights the physical surface.
+// pixels through the view transform, composites the paint layers over the
+// ground and lights the physical surface.
 
 struct RenderUniforms {
   // screen px (homogeneous) -> canvas px
@@ -16,15 +18,23 @@ struct RenderUniforms {
   mode: vec4u,
   // background rgb, exposure
   colors: vec4f,
+  // impasto height scale, gloss, AO strength, cast-shadow strength
+  surface: vec4f,
+  // ground colour (linear rgb), optical scattering length of the film (µm)
+  ground: vec4f,
 };
 
 @group(0) @binding(0) var<uniform> U: RenderUniforms;
 @group(0) @binding(1) var samp: sampler;
-@group(0) @binding(2) var paintTex: texture_2d<f32>;
+@group(0) @binding(2) var paintTex: texture_2d_array<f32>;
 @group(0) @binding(3) var shadeTex: texture_2d<f32>;
-@group(0) @binding(4) var physTex: texture_2d<f32>;
+@group(0) @binding(4) var physTex: texture_2d_array<f32>;
 @group(0) @binding(5) var substrateTex: texture_2d<f32>;
-@group(0) @binding(6) var heightTex: texture_2d<f32>;
+@group(0) @binding(6) var heightTex: texture_2d_array<f32>;
+@group(0) @binding(7) var<uniform> S: LayerStack;
+
+// The primed ground every layer's film colour was computed over (deposit.wgsl GROUND).
+const GROUND_REF: vec3f = vec3f(0.82, 0.78, 0.70);
 
 struct VSOut {
   @builtin(position) pos: vec4f,
@@ -48,14 +58,19 @@ fn srgb(c: vec3f) -> vec3f {
   return select(hi, lo, c <= vec3f(0.0031308));
 }
 
-// ACES filmic fit (Narkowicz).
+// Identity below the knee, then a soft shoulder on the brightest channel
+// that scales all three together: hues survive (a lit cadmium yellow stays
+// golden instead of turning lemon), and glints roll off towards white.
 fn tonemap(x: vec3f) -> vec3f {
-  let a = 2.51;
-  let b = 0.03;
-  let c = 2.43;
-  let d = 0.59;
-  let e = 0.14;
-  return clamp((x * (a * x + b)) / (x * (c * x + d) + e), vec3f(0.0), vec3f(1.0));
+  let knee = 0.82;
+  let m = max(max(x.r, x.g), x.b);
+  if (m <= knee) { return max(x, vec3f(0.0)); }
+  let room = 1.0 - knee;
+  let mapped = knee + room * (1.0 - exp(-(m - knee) / room));
+  let scaled = x * (mapped / m);
+  // Energy above the shoulder bleeds into the other channels (highlights whiten).
+  let excess = clamp((m - 1.0) * 0.35, 0.0, 1.0);
+  return clamp(mix(scaled, vec3f(mapped), excess), vec3f(0.0), vec3f(1.0));
 }
 
 fn ggx_spec(n: vec3f, l: vec3f, v: vec3f, rough: f32, f0: vec3f) -> vec3f {
@@ -86,11 +101,45 @@ fn key_shadow(c: vec2f, h0: f32, l: vec3f, pitch: f32) -> f32 {
   for (var i = 1; i <= 4; i = i + 1) {
     let dist = f32(i) * 1.5;
     let sp = clamp(vec2i(floor(c + dir * dist)), vec2i(0), vec2i(U.canvas.xy) - 1);
-    let hs = textureLoad(heightTex, sp, 0).r;
-    let rise = (hs - h0) / (dist * pitch);
+    let hs = textureLoad(shadeTex, sp, 0).w;
+    let rise = (hs - h0) * U.surface.x / (dist * pitch);
     occ = max(occ, rise - tanEl);
   }
-  return 1.0 - clamp(occ * 2.5, 0.0, 0.85);
+  // Paint is translucent and the studio light is a soft box, not a point:
+  // ridge shadows are soft and never black.
+  let k = U.surface.w;
+  return 1.0 - clamp(occ * 1.4 * k, 0.0, min(0.5 * k, 0.85));
+}
+
+// Light scattered inside the oil film softens the terminator (wrap lighting).
+fn wrap_nl(d: f32, w: f32) -> f32 {
+  return max((d + w) / (1.0 + w), 0.0);
+}
+
+fn hash2(p: vec2f) -> f32 {
+  var q = fract(p * vec2f(123.34, 456.21));
+  q = q + dot(q, q + 45.32);
+  return fract(q.x * q.y);
+}
+
+// Studio environment seen in the paint's mirror reflection: a large soft
+// window on the key-light side, a dim room everywhere else. Flat paint
+// mirrors the room; the flanks of ridges and grooves tilted towards the
+// window catch it — which is how brush marks read on a real canvas.
+// Roughness widens and dims the window's edge (wet oil: crisp glints,
+// dry film: a soft satin sheen).
+fn studio_env(r: vec3f, rough: f32, keyDir: vec2f) -> f32 {
+  let el = radians(52.0);
+  let w = normalize(vec3f(keyDir * cos(el), sin(el)));
+  let cosA = dot(normalize(r), w);
+  let radius = radians(20.0);
+  let soft = radians(8.0) + rough * radians(55.0);
+  let ang = acos(clamp(cosA, -1.0, 1.0));
+  let window = 1.0 - smoothstep(radius - soft, radius + soft, ang);
+  // Energy spreads as the lobe widens.
+  let spread = (radius * radius) / ((radius + soft) * (radius + soft));
+  let room = 0.06 + 0.06 * clamp(r.z, 0.0, 1.0);
+  return room + window * 2.4 * mix(1.0, spread, 0.7);
 }
 
 fn heat(t: f32) -> vec3f {
@@ -106,12 +155,35 @@ fn fs_main(in: VSOut) -> @location(0) vec4f {
   let uv = clamp(c / U.canvas.xy, vec2f(0.0), vec2f(1.0));
 
   // Sample everything in uniform control flow.
-  let paint = textureSample(paintTex, samp, uv);
   let shade = textureSample(shadeTex, samp, uv);
-  let phys = textureSample(physTex, samp, uv);
   let sub = textureSample(substrateTex, samp, uv);
   let hpx = clamp(vec2i(floor(c)), vec2i(0), vec2i(U.canvas.xy) - 1);
-  let h = textureLoad(heightTex, hpx, 0).r;
+  // Paint height of the whole stack (shade.wgsl).
+  let h = textureLoad(shadeTex, hpx, 0).w;
+
+  // Ground: primed linen, the gesso evens out the raw fibre colour.
+  let linen = U.ground.rgb * (0.90 + 0.10 * sub.b) * (0.94 + 0.06 * sub.r);
+  // Layers, bottom to top. Each film is stored as its colour over the primed
+  // ground; over whatever lies beneath it acts as a filter where it is thin
+  // (a glaze tints the layer below) and covers where it is thick and opaque.
+  var albedo = linen;
+  var cov = 0.0;
+  var wet = 0.0;
+  var finish = 0.4;
+  for (var i = 0u; i < min(S.info.x, MAX_LAYERS); i = i + 1u) {
+    let slot = stack_slot(S, i);
+    let lp = textureSampleLevel(paintTex, samp, uv, slot, 0.0);
+    let lq = textureSampleLevel(physTex, samp, uv, slot, 0.0);
+    let lh = textureLoad(heightTex, hpx, slot, 0).r;
+    let a = clamp(lp.a, 0.0, 1.0) * stack_weight(S, i);
+    let opacity = 1.0 - exp(-lh * max(lq.w, 0.2) / max(U.ground.w, 1e-3));
+    let filt = clamp(lp.rgb / GROUND_REF, vec3f(0.0), vec3f(1.0));
+    let film = mix(albedo * filt, lp.rgb, opacity);
+    albedo = mix(albedo, film, a);
+    wet = mix(wet, clamp(lq.x, 0.0, 1.0), a);
+    finish = mix(finish, lq.z, a);
+    cov = cov + (1.0 - cov) * a;
+  }
 
   if (!inside) {
     // Soft contact shadow around the canvas edge.
@@ -125,9 +197,7 @@ fn fs_main(in: VSOut) -> @location(0) vec4f {
   let mode = U.mode.x;
   let n2 = shade.xy;
   let n = normalize(vec3f(n2, sqrt(max(0.0, 1.0 - dot(n2, n2)))));
-  let ao = shade.z;
-  let cov = clamp(paint.a, 0.0, 1.0);
-  let wet = clamp(phys.x, 0.0, 1.0);
+  let ao = clamp(1.0 - (1.0 - shade.z) * U.surface.z, 0.0, 1.0);
 
   if (mode == 1u) {
     // Height: 0..400 µm ramp with 25 µm contour ticks.
@@ -136,8 +206,7 @@ fn fs_main(in: VSOut) -> @location(0) vec4f {
     return vec4f(srgb(vec3f(t * 0.9 + 0.05) - tick), 1.0);
   }
   if (mode == 2u) {
-    let linen = vec3f(0.80, 0.74, 0.63);
-    return vec4f(srgb(mix(linen, paint.rgb, cov)), 1.0);
+    return vec4f(srgb(albedo), 1.0);
   }
   if (mode == 3u) {
     return vec4f(srgb(mix(vec3f(0.08), heat(wet), step(0.001, cov))), 1.0);
@@ -147,29 +216,47 @@ fn fs_main(in: VSOut) -> @location(0) vec4f {
   }
 
   // --- Physically based studio shading ---
-  let linen = vec3f(0.76, 0.70, 0.59) * (0.80 + 0.20 * sub.b) * (0.9 + 0.1 * sub.r);
-  let albedo = mix(linen, paint.rgb, cov);
-  let roughPaint = mix(clamp(phys.z, 0.03, 1.0), 0.07, wet);
-  let rough = mix(0.85, roughPaint, cov);
-  let f0 = vec3f(mix(0.02, mix(0.035, 0.055, wet), cov));
+  // Oil is satin, not lacquer: even fresh paint is fairly rough, and the film
+  // has a micro-tooth (pigment grains, brush hairs) that breaks highlights up.
+  let grain = hash2(floor(c * 2.0)) - 0.5;
+  // Gloss: 0 matte (lean paint, no oil on top), 1 satin oil, 2 varnished.
+  let gloss = U.surface.y;
+  // The tool sets the finish (phys.z); fresh oil is smoother than the dried film.
+  let roughPaint = clamp(finish, 0.03, 1.0) * mix(1.0, 0.6, wet) * (1.0 + 0.35 * grain)
+    * (1.3 - 0.3 * gloss);
+  let rough = clamp(mix(0.85, roughPaint, cov), 0.05, 1.0);
+  let specK = gloss * cov + (1.0 - cov);
+  let f0 = vec3f(mix(0.02, mix(0.03, 0.045, wet), cov));
   let v = vec3f(0.0, 0.0, 1.0);
+  let wrapK = 0.2 * cov;
 
   let l0 = U.light0.xyz;
   let i0 = U.light0.w * key_shadow(c, h, l0, U.canvas.z);
-  let nl0 = max(dot(n, l0), 0.0);
-  let diff0 = albedo * nl0 * i0;
-  let spec0 = ggx_spec(n, l0, v, rough, f0) * i0;
+  let diff0 = albedo * wrap_nl(dot(n, l0), wrapK) * i0;
+  let spec0 = ggx_spec(n, l0, v, rough, f0) * i0 * 0.8 * specK;
 
   let l1 = U.light1.xyz;
   let i1 = U.light1.w;
-  let nl1 = max(dot(n, l1), 0.0);
-  let diff1 = albedo * nl1 * i1;
-  let spec1 = ggx_spec(n, l1, v, max(rough, 0.25), f0) * i1 * 0.5;
+  let diff1 = albedo * wrap_nl(dot(n, l1), wrapK) * i1;
+  let spec1 = ggx_spec(n, l1, v, max(rough, 0.25), f0) * i1 * 0.3 * specK;
 
   // Soft overhead ambient, occluded by the relief.
   let ambient = albedo * 0.33 * ao * (0.65 + 0.35 * n.z);
 
-  var color = ambient + diff0 + spec0 + diff1 + spec1;
+  // Environment reflection with Schlick Fresnel; occluded in deep grooves.
+  let r = reflect(-v, n);
+  let nv = max(dot(n, v), 1e-3);
+  let fres = f0 + (vec3f(1.0) - f0) * pow(1.0 - nv, 5.0);
+  let keyDir = select(vec2f(0.0, 1.0), normalize(l0.xy), length(l0.xy) > 1e-3);
+  let specEnv = fres * studio_env(r, rough, keyDir) * U.light0.w * mix(0.35, 1.0, ao) * cov * gloss;
+
+  // Calibrate so a flat, unshadowed film under the default lamp reflects
+  // exactly its albedo: the colour picked on the palette is the colour seen,
+  // and relief only modulates around it. The lamp intensity slider still
+  // brightens or dims the whole scene (light0.w = 1.7 × intensity).
+  let flatIrr = U.light0.w * wrap_nl(l0.z, wrapK) + U.light1.w * wrap_nl(l1.z, wrapK) + 0.33;
+  let norm = (U.light0.w / 1.7) / max(flatIrr, 1e-3);
+  var color = (ambient + diff0 + spec0 + diff1 + spec1 + specEnv) * norm;
   color = color * U.colors.w;
   return vec4f(srgb(tonemap(color)), 1.0);
 }

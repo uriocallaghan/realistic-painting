@@ -8,11 +8,15 @@ import { describe, expect, it } from 'vitest';
 import sharp from 'sharp';
 import { CpuPipeline } from '../../packages/engine/src/reference/CpuPipeline';
 import { HOG_FLAT } from '@linseed/engine';
-import type { StrokeSample, StudioLight } from '@linseed/schema';
+import type { StrokeSample, StudioLightInput } from '@linseed/schema';
 
 const OUT = 'artifacts/reference';
 mkdirSync(OUT, { recursive: true });
-const LIGHT: StudioLight = { azimuth: Math.PI * 0.75, elevation: Math.PI * 0.28, intensity: 1 };
+const LIGHT: StudioLightInput = {
+  azimuth: Math.PI * 0.75,
+  elevation: Math.PI * 0.28,
+  intensity: 1,
+};
 
 async function save(
   name: string,
@@ -117,7 +121,7 @@ describe('reference renders', () => {
       load: red,
       samples: sCurve(480, 480, { amp: 0, yc: 240 }),
     });
-    c.dry(3600);
+    c.dry(86400);
     c.stroke({
       preset: HOG_FLAT,
       size: 30,
@@ -149,7 +153,7 @@ describe('reference renders', () => {
       load: white,
       samples: sCurve(480, 240, { amp: 0, yc: 120, pMax: 0.9 }),
     });
-    c.dry(3600);
+    c.dry(86400);
     const glaze = {
       primary: 'alizarin-crimson',
       secondary: null,
@@ -195,7 +199,8 @@ describe('eight brushes', () => {
     const H = 150;
     const tiles: Buffer[] = [];
     const marks: Record<string, number> = {};
-    for (const b of BRUSHES) {
+    // Tools that carry no paint (blender, rag) are covered by their own test below.
+    for (const b of BRUSHES.filter((x) => x.loadsPaint)) {
       const c = new CpuPipeline({ width: W, height: H });
       // a loaded stroke, then the same brush dragged through it dry-ish
       c.stroke({

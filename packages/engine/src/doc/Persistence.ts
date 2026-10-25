@@ -4,7 +4,8 @@
  *   docs    — document metadata (strokes stripped), keyed by id
  *   strokes — one row per stroke, keyed `${docId}:${index}`, so saving a
  *             painting with thousands of strokes costs one small write
- *   tiles   — the latest snapshot of every painted 64×64 tile, deflated
+ *   tiles   — the latest snapshot of every painted 64×64 tile of every
+ *             paint layer, deflated
  *   meta    — small key/values (last opened document)
  *
  * This is enough to recover a painting after the tab is killed without
@@ -12,10 +13,12 @@
  */
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
 import type { PaintingDocument, Stroke } from '@linseed/schema';
-import { migrateDocument } from '@linseed/schema';
+import { BASE_LAYER_ID, migrateDocument } from '@linseed/schema';
 
 export interface TilePlanes {
   tile: number;
+  /** Paint layer id (BASE_LAYER_ID when absent). */
+  layer?: string;
   w: number;
   h: number;
   paint: ArrayBuffer;
@@ -26,6 +29,8 @@ export interface TilePlanes {
 interface TileRow {
   key: string;
   docId: string;
+  /** absent on rows written before layers existed: the base layer */
+  layer?: string;
   tile: number;
   rev: number;
   w: number;
@@ -80,6 +85,10 @@ async function inflate(buf: ArrayBuffer, compressed: boolean): Promise<ArrayBuff
   const stream = new Blob([buf]).stream().pipeThrough(new DecompressionStream('deflate'));
   return new Response(stream).arrayBuffer();
 }
+
+/** The base layer keeps the pre-layer key so older paintings load unchanged. */
+const tileKey = (docId: string, layer: string, tile: number) =>
+  layer === BASE_LAYER_ID ? `${docId}:${tile}` : `${docId}:${layer}:${tile}`;
 
 const strokeKey = (docId: string, index: number) => `${docId}:${String(index).padStart(7, '0')}`;
 
@@ -195,7 +204,12 @@ export class Persistence {
     if ((await this.getMeta<string>('lastDocId')) === id) await this.db.delete('meta', 'lastDocId');
   }
 
-  async saveTiles(docId: string, rev: number, tiles: TilePlanes[]): Promise<void> {
+  async saveTiles(
+    docId: string,
+    rev: number,
+    tiles: TilePlanes[],
+    layer = BASE_LAYER_ID,
+  ): Promise<void> {
     const rows: TileRow[] = [];
     for (const t of tiles) {
       const joined = new Uint8Array(t.paint.byteLength + t.height.byteLength + t.phys.byteLength);
@@ -204,8 +218,9 @@ export class Persistence {
       joined.set(new Uint8Array(t.phys), t.paint.byteLength + t.height.byteLength);
       const { data, compressed } = await deflate(joined.buffer);
       rows.push({
-        key: `${docId}:${t.tile}`,
+        key: tileKey(docId, layer, t.tile),
         docId,
+        layer,
         tile: t.tile,
         rev,
         w: t.w,
@@ -235,6 +250,7 @@ export class Persistence {
         if (buf.byteLength < lp + lh + lq) continue; // truncated row: skip rather than corrupt the canvas
         out.push({
           tile: r.tile,
+          layer: r.layer ?? BASE_LAYER_ID,
           w: r.w,
           h: r.h,
           paint: buf.slice(0, lp),
@@ -246,6 +262,14 @@ export class Persistence {
       }
     }
     return out;
+  }
+
+  /** Remove every tile of one paint layer (the layer was deleted or merged away). */
+  async deleteLayerTiles(docId: string, layer: string): Promise<void> {
+    const tx = this.db.transaction('tiles', 'readwrite');
+    for (const row of await tx.store.index('docId').getAll(docId))
+      if ((row.layer ?? BASE_LAYER_ID) === layer) void tx.store.delete(row.key);
+    await tx.done;
   }
 
   async deleteTiles(docId: string): Promise<void> {

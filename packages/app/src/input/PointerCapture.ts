@@ -74,8 +74,9 @@ export class PointerCapture {
     const stop = (e: Event) => e.preventDefault();
     el.addEventListener('touchstart', stop, o);
     el.addEventListener('touchmove', stop, o);
-    el.addEventListener('gesturestart', stop, o);
-    el.addEventListener('gesturechange', stop, o);
+    el.addEventListener('gesturestart', this.onGestureStart, o);
+    el.addEventListener('gesturechange', this.onGestureChange, o);
+    el.addEventListener('gestureend', () => (this.pinch = null), o);
     el.addEventListener('dblclick', stop, o);
   }
 
@@ -263,6 +264,11 @@ export class PointerCapture {
     this.cb.setView(composeGesture(g.view, g.p1, g.p2, a, b));
   }
 
+  /**
+   * Trackpad: two-finger scroll pans, pinch zooms (browsers report a pinch as
+   * a wheel event with ctrlKey). A notched mouse wheel still zooms; ⌘/ctrl
+   * wheel zooms too, and ⇧ wheel rotates.
+   */
   private onWheel = (e: WheelEvent): void => {
     e.preventDefault();
     const r = this.el.getBoundingClientRect();
@@ -270,9 +276,57 @@ export class PointerCapture {
     const sy = (e.clientY - r.top) * this.dpr;
     const v = this.cb.getView();
     if (e.shiftKey) {
-      this.cb.setView(rotateAbout(v, sx, sy, e.deltaY * 0.002));
+      this.cb.setView(rotateAbout(v, sx, sy, (e.deltaY || e.deltaX) * 0.002));
       return;
     }
-    this.cb.setView(zoomAbout(v, sx, sy, Math.exp(-e.deltaY * 0.0015)));
+    const notched = isMouseWheel(e);
+    if (e.ctrlKey || e.metaKey || notched) {
+      // Pinch deltas are small and continuous; wheel notches are ~100 px each.
+      const k = notched ? 0.0015 : 0.01;
+      this.cb.setView(zoomAbout(v, sx, sy, Math.exp(-e.deltaY * k)));
+      return;
+    }
+    const line = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? r.height : 1;
+    this.cb.setView({
+      ...v,
+      tx: v.tx - e.deltaX * line * this.dpr,
+      ty: v.ty - e.deltaY * line * this.dpr,
+    });
   };
+
+  /** Safari / Chromium only: pinch on a Mac trackpad when no fingers are on the canvas. */
+  private pinch: { scale: number; x: number; y: number } | null = null;
+  private onGestureStart = (e: Event): void => {
+    e.preventDefault();
+    if (this.touches.size) return;
+    const g = e as Event & { clientX: number; clientY: number };
+    this.pinch = { scale: 1, x: g.clientX, y: g.clientY };
+  };
+  private onGestureChange = (e: Event): void => {
+    e.preventDefault();
+    if (!this.pinch || this.touches.size) return;
+    const g = e as Event & { scale: number };
+    const r = this.el.getBoundingClientRect();
+    const factor = g.scale / this.pinch.scale;
+    this.pinch.scale = g.scale;
+    this.cb.setView(
+      zoomAbout(
+        this.cb.getView(),
+        (this.pinch.x - r.left) * this.dpr,
+        (this.pinch.y - r.top) * this.dpr,
+        factor,
+      ),
+    );
+  };
+}
+
+/**
+ * A notched mouse wheel rather than a trackpad: line/page deltas (Firefox), or
+ * whole 120-unit notches with no sideways motion (Chromium, Safari). Trackpads
+ * report wheelDelta as exactly -3 × delta.
+ */
+function isMouseWheel(e: WheelEvent): boolean {
+  if (e.deltaMode !== 0) return true;
+  const wd = (e as WheelEvent & { wheelDeltaY?: number }).wheelDeltaY ?? 0;
+  return e.deltaX === 0 && wd !== 0 && wd % 120 === 0 && Math.abs(wd) !== Math.abs(e.deltaY) * 3;
 }

@@ -10,7 +10,7 @@ import * as naga from 'naga-wasm';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const dir = join(here, '..', 'engine', 'src', 'shaders');
-const INCLUDES = new Set(['common.wgsl']);
+const INCLUDES = new Set(['common.wgsl', 'layers.wgsl']);
 const PIGMENT_MODELS = ['pigment_km_lite.wgsl', 'pigment_rgb_lite.wgsl'];
 
 const read = (name) => readFileSync(join(dir, name), 'utf8');

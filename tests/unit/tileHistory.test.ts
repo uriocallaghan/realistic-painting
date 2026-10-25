@@ -15,6 +15,7 @@ function fakeBackend(): GpuBackend & { copies: string[] } {
     width: w,
     height: h,
     format: 'rgba16float',
+    layers: 1,
     destroy() {},
   });
   return {
@@ -69,6 +70,7 @@ function fakeCanvas(): CanvasState {
     width: 256,
     height: 256,
     format: 'rgba16float',
+    layers: 1,
     destroy() {},
   });
   return {
@@ -79,6 +81,7 @@ function fakeCanvas(): CanvasState {
     paint: t('paint'),
     height_: t('height'),
     phys: t('phys'),
+    activeSlot: 0,
     tileRect: (tile: number) => ({
       x: (tile % 4) * 64,
       y: Math.floor(tile / 4) * 64,
@@ -104,10 +107,10 @@ describe('tile history', () => {
     expect(h.canRedo).toBe(false);
     be.copies.length = 0;
     const rect = h.undo(rec);
-    expect(rect).toEqual({ x: 0, y: 0, w: 128, h: 64 });
+    expect(rect).toEqual({ rect: { x: 0, y: 0, w: 128, h: 64 }, layer: 0 });
     expect(be.copies.filter((c) => c.includes('->paint('))).toHaveLength(2);
     expect(h.canRedo).toBe(true);
-    expect(h.redo(rec)).toEqual({ x: 0, y: 0, w: 128, h: 64 });
+    expect(h.redo(rec)).toEqual({ rect: { x: 0, y: 0, w: 128, h: 64 }, layer: 0 });
   });
 
   it('does not record strokes that touched nothing', () => {
@@ -158,5 +161,24 @@ describe('tile history', () => {
     h.endStroke(rec);
     expect(h.canRedo).toBe(false);
     expect(h.usedSlots).toBe(2);
+  });
+  it('forgets the strokes of a deleted layer and keeps the others', () => {
+    const be = fakeBackend();
+    const canvas = fakeCanvas() as unknown as { activeSlot: number };
+    const h = new TileHistory(be, canvas as unknown as CanvasState, 64);
+    for (const layer of [0, 1, 0]) {
+      canvas.activeSlot = layer;
+      h.beginStroke();
+      const rec = be.beginCommands('x');
+      h.markDirty(rec, { x: 0, y: 0, w: 10, h: 10 });
+      h.endStroke(rec);
+    }
+    const before = h.usedSlots;
+    h.dropLayer(1);
+    expect(h.usedSlots).toBe(before - 2);
+    const rec = be.beginCommands('x');
+    expect(h.undo(rec)?.layer).toBe(0);
+    expect(h.undo(rec)?.layer).toBe(0);
+    expect(h.canUndo).toBe(false);
   });
 });

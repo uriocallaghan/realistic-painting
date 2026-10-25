@@ -14,6 +14,8 @@ import type { Rect } from '../canvas/Rect';
 import { tilesInRect, unionRect } from '../canvas/Rect';
 
 interface Record_ {
+  /** paint layer slot the stroke changed */
+  layer: number;
   tiles: number[];
   pre: number[];
   post: number[];
@@ -101,25 +103,28 @@ export class TileHistory {
     for (const s of r.post) this.free.push(s);
   }
 
-  private copyToAtlas(rec: CommandRecorder, tile: number, slot: number): void {
+  private copyToAtlas(rec: CommandRecorder, tile: number, slot: number, layer: number): void {
     const r = this.canvas.tileRect(tile);
     const [ax, ay] = this.slotOrigin(slot);
-    rec.copyTextureToTexture(this.canvas.paint, r.x, r.y, this.aPaint, ax, ay, r.w, r.h);
-    rec.copyTextureToTexture(this.canvas.height_, r.x, r.y, this.aHeight, ax, ay, r.w, r.h);
-    rec.copyTextureToTexture(this.canvas.phys, r.x, r.y, this.aPhys, ax, ay, r.w, r.h);
+    const c = this.canvas;
+    rec.copyTextureToTexture(c.paint, r.x, r.y, this.aPaint, ax, ay, r.w, r.h, layer, 0);
+    rec.copyTextureToTexture(c.height_, r.x, r.y, this.aHeight, ax, ay, r.w, r.h, layer, 0);
+    rec.copyTextureToTexture(c.phys, r.x, r.y, this.aPhys, ax, ay, r.w, r.h, layer, 0);
   }
 
-  private copyFromAtlas(rec: CommandRecorder, tile: number, slot: number): void {
+  private copyFromAtlas(rec: CommandRecorder, tile: number, slot: number, layer: number): void {
     const r = this.canvas.tileRect(tile);
     const [ax, ay] = this.slotOrigin(slot);
-    rec.copyTextureToTexture(this.aPaint, ax, ay, this.canvas.paint, r.x, r.y, r.w, r.h);
-    rec.copyTextureToTexture(this.aHeight, ax, ay, this.canvas.height_, r.x, r.y, r.w, r.h);
-    rec.copyTextureToTexture(this.aPhys, ax, ay, this.canvas.phys, r.x, r.y, r.w, r.h);
+    const c = this.canvas;
+    rec.copyTextureToTexture(this.aPaint, ax, ay, c.paint, r.x, r.y, r.w, r.h, 0, layer);
+    rec.copyTextureToTexture(this.aHeight, ax, ay, c.height_, r.x, r.y, r.w, r.h, 0, layer);
+    rec.copyTextureToTexture(this.aPhys, ax, ay, c.phys, r.x, r.y, r.w, r.h, 0, layer);
   }
 
+  /** Start recording a stroke on the active layer. */
   beginStroke(): void {
     while (this.redoStack.length) this.release(this.redoStack.pop()!);
-    this.current = { tiles: [], pre: [], post: [] };
+    this.current = { layer: this.canvas.activeSlot, tiles: [], pre: [], post: [] };
     this.currentSet = new Set();
     this.overflow = false;
   }
@@ -144,7 +149,7 @@ export class TileHistory {
         continue;
       }
       cur.pre.push(slot);
-      this.copyToAtlas(rec, tile, slot);
+      this.copyToAtlas(rec, tile, slot, cur.layer);
     }
   }
 
@@ -161,7 +166,7 @@ export class TileHistory {
           break;
         }
         cur.post.push(slot);
-        this.copyToAtlas(rec, tile, slot);
+        this.copyToAtlas(rec, tile, slot, cur.layer);
       }
     }
     if (this.overflow) {
@@ -178,28 +183,40 @@ export class TileHistory {
     return cur.tiles;
   }
 
-  undo(rec: CommandRecorder): Rect | null {
+  /** Restore the last stroke's "before" tiles; returns the region and the layer it was on. */
+  undo(rec: CommandRecorder): { rect: Rect; layer: number } | null {
     const r = this.undoStack.pop();
     if (!r) return null;
     let rect: Rect | null = null;
     r.tiles.forEach((tile, i) => {
-      this.copyFromAtlas(rec, tile, r.pre[i]!);
+      this.copyFromAtlas(rec, tile, r.pre[i]!, r.layer);
       rect = unionRect(rect, this.canvas.tileRect(tile));
     });
     this.redoStack.push(r);
-    return rect;
+    return rect ? { rect, layer: r.layer } : null;
   }
 
-  redo(rec: CommandRecorder): Rect | null {
+  redo(rec: CommandRecorder): { rect: Rect; layer: number } | null {
     const r = this.redoStack.pop();
     if (!r) return null;
     let rect: Rect | null = null;
     r.tiles.forEach((tile, i) => {
-      this.copyFromAtlas(rec, tile, r.post[i]!);
+      this.copyFromAtlas(rec, tile, r.post[i]!, r.layer);
       rect = unionRect(rect, this.canvas.tileRect(tile));
     });
     this.undoStack.push(r);
-    return rect;
+    return rect ? { rect, layer: r.layer } : null;
+  }
+
+  /** Forget every stroke on `layer` (the layer was deleted or merged away). */
+  dropLayer(layer: number): void {
+    for (const stack of [this.undoStack, this.redoStack]) {
+      for (let i = stack.length - 1; i >= 0; i--) {
+        if (stack[i]!.layer !== layer) continue;
+        this.release(stack[i]!);
+        stack.splice(i, 1);
+      }
+    }
   }
 
   clear(): void {

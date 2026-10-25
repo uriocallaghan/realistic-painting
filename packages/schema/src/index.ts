@@ -54,16 +54,35 @@ export const StrokeSchema = z.object({
   samples: z.array(StrokeSampleSchema),
   /** Version of the simulation that produced this stroke. */
   engineVersion: z.number().int(),
+  /** Paint layer the stroke was made on (absent: the base layer of older paintings). */
+  layer: z.string().optional(),
 });
 export type Stroke = z.infer<typeof StrokeSchema>;
+
+/** sRGB of the white-primed linen ground (linear 0.82, 0.78, 0.70). */
+export const DEFAULT_GROUND = '#eae5da';
 
 export const CanvasSpecSchema = z.object({
   width: z.number().int().positive(),
   height: z.number().int().positive(),
   /** Physical pitch of one pixel in micrometres (2048 px ≈ 30 cm → ~150 µm). */
   pxPitchUm: z.number().positive(),
-  substratePreset: z.enum(['linen-fine', 'linen-medium', 'cotton-coarse', 'panel-smooth']),
+  substratePreset: z.enum([
+    'linen-fine',
+    'linen-medium',
+    'cotton-coarse',
+    'jute-coarse',
+    'oil-paper',
+    'panel-smooth',
+  ]),
   substrateSeed: z.number().int(),
+  /** Colour of the primed ground, sRGB hex. Default: white-primed linen. */
+  ground: z
+    .string()
+    .regex(/^#[0-9a-fA-F]{6}$/)
+    .default(DEFAULT_GROUND),
+  /** How hand-made the ground looks: gesso brush marks, slubs, stains. 0 = clean, 1 = rough. */
+  imperfections: z.number().min(0).max(1).default(0),
 });
 export type CanvasSpec = z.infer<typeof CanvasSpecSchema>;
 
@@ -73,8 +92,45 @@ export const StudioLightSchema = z.object({
   /** Elevation above the canvas plane, radians (0 = raking, π/2 = frontal). */
   elevation: z.number(),
   intensity: z.number().min(0),
+  /** How deep the paint relief reads: 0 = flat colour, 1 = default, 3 = heavy impasto. Visual only. */
+  depth: z.number().min(0).default(1),
+  /** Sheen of the oil film: 0 = matte, 1 = satin oil, 2 = varnished. */
+  gloss: z.number().min(0).default(1),
+  /** Strength of the ambient occlusion in grooves and between ridges. */
+  ao: z.number().min(0).default(1),
+  /** Strength of the shadows ridges cast under the key light. */
+  shadow: z.number().min(0).default(1),
+  /** Visibility of the canvas weave under thin paint. */
+  weave: z.number().min(0).default(1),
 });
 export type StudioLight = z.infer<typeof StudioLightSchema>;
+/** A light whose look settings may be left out (they default to 1). */
+export type StudioLightInput = z.input<typeof StudioLightSchema>;
+
+/** The studio lamp of a new painting: upper left, ~41° above the canvas (a slightly raking light reveals relief). */
+export const DEFAULT_LIGHT: StudioLight = {
+  azimuth: Math.PI * 0.75,
+  elevation: Math.PI * 0.23,
+  intensity: 1,
+  depth: 1,
+  gloss: 1,
+  ao: 1,
+  shadow: 1,
+  weave: 1,
+};
+
+/** One paint layer. Paint on a layer mixes only with wet paint on the same layer. */
+export const LayerSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  visible: z.boolean().default(true),
+  /** 0..1 */
+  opacity: z.number().min(0).max(1).default(1),
+});
+export type Layer = z.infer<typeof LayerSchema>;
+
+/** Paintings made before layers existed have exactly this one. */
+export const BASE_LAYER_ID = 'base';
 
 export const DocumentSchema = z.object({
   schemaVersion: z.literal(SCHEMA_VERSION),
@@ -84,6 +140,13 @@ export const DocumentSchema = z.object({
   modifiedAt: z.number(),
   canvas: CanvasSpecSchema,
   light: StudioLightSchema,
+  /** Paint layers, bottom to top. */
+  layers: z
+    .array(LayerSchema)
+    .min(1)
+    .default([{ id: BASE_LAYER_ID, name: 'Layer 1', visible: true, opacity: 1 }]),
+  /** The layer new strokes go to. */
+  activeLayer: z.string().default(BASE_LAYER_ID),
   /** Complete input history. Strokes past `undoCursor` are redo-able. */
   strokes: z.array(StrokeSchema),
   undoCursor: z.number().int().min(0),
@@ -120,9 +183,13 @@ export function createEmptyDocument(
       pxPitchUm: 150,
       substratePreset: 'linen-medium',
       substrateSeed: (now % 2147483647) | 0,
+      ground: DEFAULT_GROUND,
+      imperfections: 0.25,
       ...partial.canvas,
     },
-    light: { azimuth: Math.PI * 0.75, elevation: Math.PI * 0.28, intensity: 1 },
+    light: { ...DEFAULT_LIGHT },
+    layers: [{ id: BASE_LAYER_ID, name: 'Layer 1', visible: true, opacity: 1 }],
+    activeLayer: BASE_LAYER_ID,
     strokes: [],
     undoCursor: 0,
     documentTime: 0,

@@ -5,6 +5,7 @@
  * A Metal backend would register MSL translations here under the same names.
  */
 import common from '../shaders/common.wgsl?raw';
+import layers from '../shaders/layers.wgsl?raw';
 import substrate from '../shaders/substrate.wgsl?raw';
 import shade from '../shaders/shade.wgsl?raw';
 import render from '../shaders/render.wgsl?raw';
@@ -13,12 +14,22 @@ import deposit from '../shaders/deposit.wgsl?raw';
 import displace from '../shaders/displace.wgsl?raw';
 import mixwet from '../shaders/mixwet.wgsl?raw';
 import dry from '../shaders/dry.wgsl?raw';
+import merge from '../shaders/merge.wgsl?raw';
 
 export type ShaderName =
-  'substrate' | 'shade' | 'render' | 'bristle_load' | 'deposit' | 'displace' | 'mixwet' | 'dry';
+  | 'substrate'
+  | 'shade'
+  | 'render'
+  | 'bristle_load'
+  | 'deposit'
+  | 'displace'
+  | 'mixwet'
+  | 'dry'
+  | 'merge';
 
 const sources: Record<string, string> = {
   'common.wgsl': common,
+  'layers.wgsl': layers,
   substrate,
   shade,
   render,
@@ -27,6 +38,7 @@ const sources: Record<string, string> = {
   displace,
   mixwet,
   dry,
+  merge,
 };
 
 function resolveIncludes(src: string, seen: Set<string>): string {

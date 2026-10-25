@@ -5,7 +5,7 @@ struct FrameUniforms {
   rect: vec4i,
   // canvas width, canvas height, cell size (px), cells per row of the region grid
   canvas: vec4i,
-  // pxPitchUm, frameDt (s), docTime (s), seed
+  // pxPitchUm, frameDt (s), docTime (s), contact overlap of the batch (≥ 1)
   params0: vec4f,
   // depositRate, pickupRate, capacity, groove
   params1: vec4f,
@@ -13,6 +13,8 @@ struct FrameUniforms {
   params2: vec4f,
   // wetTau (s), leveling, substrateReliefUm, scatterLenUm (optical thickness unit)
   params3: vec4f,
+  // impasto height scale (visual), weave visibility, substeps in the batch, tool finish (roughness)
+  params4: vec4f,
 };
 
 const PI: f32 = 3.14159265358979;

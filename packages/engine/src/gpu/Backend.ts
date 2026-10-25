@@ -24,6 +24,8 @@ export interface TextureDesc {
   height: number;
   format: TextureFormat;
   usage: TextureUsage;
+  /** Array layers (default 1). Layer `n` is addressed by the `layer` arguments below. */
+  layers?: number;
 }
 
 export interface GpuTexture {
@@ -31,6 +33,7 @@ export interface GpuTexture {
   readonly width: number;
   readonly height: number;
   readonly format: TextureFormat;
+  readonly layers: number;
   destroy(): void;
 }
 
@@ -66,6 +69,8 @@ export interface BindingDesc {
   kind: BindingKind;
   /** Required for storage textures; for sampled textures decides filterability (r32float is unfilterable). */
   format?: TextureFormat;
+  /** A sampled texture bound as a whole 2D array (`texture_2d_array`). */
+  array?: boolean;
 }
 
 export interface ComputePipelineDesc {
@@ -96,7 +101,8 @@ export interface BindGroup {
 
 export type BindResource =
   | { binding: number; buffer: GpuBuffer; offset?: number; size?: number }
-  | { binding: number; texture: GpuTexture }
+  /** `layer` binds one array layer as a 2D texture; `array` binds every layer as a 2D array. */
+  | { binding: number; texture: GpuTexture; layer?: number; array?: boolean }
   | { binding: number; sampler: GpuSampler };
 
 export type RenderTarget = { kind: 'surface' } | { kind: 'texture'; texture: GpuTexture };
@@ -120,6 +126,8 @@ export interface CommandRecorder {
     dstY: number,
     width: number,
     height: number,
+    srcLayer?: number,
+    dstLayer?: number,
   ): void;
   copyTextureToBuffer(
     src: GpuTexture,
@@ -130,6 +138,7 @@ export interface CommandRecorder {
     dst: GpuBuffer,
     dstOffset: number,
     bytesPerRow: number,
+    layer?: number,
   ): void;
   copyBufferToBuffer(
     src: GpuBuffer,
@@ -194,6 +203,7 @@ export interface GpuBackend {
     height: number,
     data: ArrayBufferView,
     bytesPerRow: number,
+    layer?: number,
   ): void;
   createComputePipeline(desc: ComputePipelineDesc): ComputePipeline;
   createRenderPipeline(desc: RenderPipelineDesc): RenderPipeline;

@@ -27,6 +27,7 @@ class WgTexture implements GpuTexture {
     readonly height: number,
     readonly format: TextureFormat,
     readonly native: GPUTexture,
+    readonly layers = 1,
   ) {}
   destroy(): void {
     this.native.destroy();
@@ -208,11 +209,18 @@ export class WebGpuBackend implements GpuBackend {
     if (desc.usage.renderTarget) usage |= GPUTextureUsage.RENDER_ATTACHMENT;
     const native = this.device.createTexture({
       label: desc.label,
-      size: { width: desc.width, height: desc.height },
+      size: { width: desc.width, height: desc.height, depthOrArrayLayers: desc.layers ?? 1 },
       format: desc.format,
       usage,
     });
-    return new WgTexture(desc.label, desc.width, desc.height, desc.format, native);
+    return new WgTexture(
+      desc.label,
+      desc.width,
+      desc.height,
+      desc.format,
+      native,
+      desc.layers ?? 1,
+    );
   }
 
   createBuffer(desc: BufferDesc): GpuBuffer {
@@ -266,9 +274,10 @@ export class WebGpuBackend implements GpuBackend {
     height: number,
     data: ArrayBufferView,
     bytesPerRow: number,
+    layer = 0,
   ): void {
     this.device.queue.writeTexture(
-      { texture: (texture as WgTexture).native, origin: { x, y } },
+      { texture: (texture as WgTexture).native, origin: { x, y, z: layer } },
       data.buffer as ArrayBuffer,
       { offset: data.byteOffset, bytesPerRow, rowsPerImage: height },
       { width, height },
@@ -293,7 +302,10 @@ export class WebGpuBackend implements GpuBackend {
           e.buffer = { type: 'storage' };
           break;
         case 'texture':
-          e.texture = { sampleType: b.format === 'r32float' ? 'unfilterable-float' : 'float' };
+          e.texture = {
+            sampleType: b.format === 'r32float' ? 'unfilterable-float' : 'float',
+            viewDimension: b.array ? '2d-array' : '2d',
+          };
           break;
         case 'storage-texture-write':
           if (!b.format) throw new Error(`storage texture binding ${b.binding} needs a format`);
@@ -376,8 +388,16 @@ export class WebGpuBackend implements GpuBackend {
           },
         };
       }
-      if ('texture' in r)
-        return { binding: r.binding, resource: (r.texture as WgTexture).native.createView() };
+      if ('texture' in r) {
+        const t = r.texture as WgTexture;
+        const view =
+          r.layer !== undefined
+            ? t.native.createView({ dimension: '2d', baseArrayLayer: r.layer, arrayLayerCount: 1 })
+            : r.array
+              ? t.native.createView({ dimension: '2d-array' })
+              : t.native.createView();
+        return { binding: r.binding, resource: view };
+      }
       return { binding: r.binding, resource: (r.sampler as WgSampler).native };
     });
     return new WgBindGroup(label, this.device.createBindGroup({ label, layout, entries }));
@@ -463,11 +483,13 @@ class WgRecorder implements CommandRecorder {
     dy: number,
     w: number,
     h: number,
+    srcLayer = 0,
+    dstLayer = 0,
   ): void {
     if (w <= 0 || h <= 0) return;
     this.encoder.copyTextureToTexture(
-      { texture: (src as WgTexture).native, origin: { x: sx, y: sy } },
-      { texture: (dst as WgTexture).native, origin: { x: dx, y: dy } },
+      { texture: (src as WgTexture).native, origin: { x: sx, y: sy, z: srcLayer } },
+      { texture: (dst as WgTexture).native, origin: { x: dx, y: dy, z: dstLayer } },
       { width: w, height: h },
     );
   }
@@ -481,9 +503,10 @@ class WgRecorder implements CommandRecorder {
     dst: GpuBuffer,
     dstOffset: number,
     bytesPerRow: number,
+    layer = 0,
   ): void {
     this.encoder.copyTextureToBuffer(
-      { texture: (src as WgTexture).native, origin: { x, y } },
+      { texture: (src as WgTexture).native, origin: { x, y, z: layer } },
       { buffer: (dst as WgBuffer).native, offset: dstOffset, bytesPerRow, rowsPerImage: h },
       { width: w, height: h },
     );

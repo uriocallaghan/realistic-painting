@@ -18,13 +18,19 @@
 import type { BrushLoad } from '@linseed/schema';
 import {
   brushCapacity,
+  brushReservoir,
+  FLOW_FLOOR,
+  hairCount,
+  hairGrowth,
+  hairScale,
   REFILL_RATE,
+  TIP_TARGET_MIN,
   TIP_FRACTION,
   TIP_OVERFILL,
   type BrushPreset,
 } from './presets';
 import type { PigmentMath as PigmentModel, RGB } from '../pigment/PigmentMath';
-import { pigmentById } from '../pigment/palette';
+import { pigmentById } from '../pigment/palettes';
 import { clamp, mulberry32 } from '../util/random';
 
 export interface Substep {
@@ -55,28 +61,73 @@ export interface BristleLayout {
   mixJitter: Float32Array;
   /** per-bristle footprint radius factor (hair thickness varies) */
   radius: Float32Array;
+  /** per-bristle wander: spatial frequency (rad/px) and phase of the lateral drift */
+  wFreq: Float32Array;
+  wPhase: Float32Array;
   count: number;
 }
 
-/** Output geometry for one substep × all bristles. Flat arrays, 6 floats per bristle. */
+/** Output geometry for one substep × all bristles. Flat arrays, 8 floats per splat. */
 export const SPLAT_FLOATS = 8;
+
+/**
+ * Splat field 6 packs the bristle index with the hair's *lead*: how far ahead
+ * of the hair, along the travel, the brush first meets the canvas (the front
+ * of the footprint plus a tip radius). Paint is read there, not under the
+ * hair, so a stroke never re-reads the paint its own front rows laid an
+ * instant ago. Exact in f32: index < 4096, lead < 256 px in 1/16 px steps.
+ */
+const LEAD_STEPS = 16;
+const LEAD_SLOTS = 4096;
+export function packBristleLead(bristle: number, leadPx: number): number {
+  return (
+    bristle * LEAD_SLOTS + Math.min(LEAD_SLOTS - 1, Math.max(0, Math.round(leadPx * LEAD_STEPS)))
+  );
+}
+export function splatBristle(field: number): number {
+  return Math.floor(field / LEAD_SLOTS);
+}
+export function splatLead(field: number): number {
+  return (field % LEAD_SLOTS) / LEAD_STEPS;
+}
 
 export function makeLayout(preset: BrushPreset, size: number, seed: number): BristleLayout {
   const rnd = mulberry32(seed);
-  const n = preset.bristleCount;
+  const n = hairCount(preset, size);
   const u = new Float32Array(n);
   const v = new Float32Array(n);
   const lenDelta = new Float32Array(n);
   const stiffness = new Float32Array(n);
   const mixJitter = new Float32Array(n);
   const radius = new Float32Array(n);
+  const wFreq = new Float32Array(n);
+  const wPhase = new Float32Array(n);
   const len = size * preset.lengthFactor;
+  const hs = hairScale(preset, size);
+  const grow = hairGrowth(preset, size);
   const jitter = () => (rnd() - 0.5) * 2 * preset.lengthJitter * len;
   for (let i = 0; i < n; i++) {
     stiffness[i] = preset.stiffness * (0.8 + rnd() * 0.4);
     mixJitter[i] = (rnd() - 0.5) * 0.5;
-    radius[i] = 0.8 + rnd() * 0.4;
+    radius[i] = (0.8 + rnd() * 0.4) * hs;
+    // Wavelengths of 25–90 px (longer on a big brush): hairs drift slowly, not jitter.
+    wFreq[i] = (2 * Math.PI) / ((25 + rnd() * 65) * grow);
+    wPhase[i] = rnd() * 2 * Math.PI;
   }
+  // Tufts: wet hairs stick together. Each hair is pulled towards one of a few
+  // tuft centres spread across the ferrule, which opens small gaps between
+  // tufts — the striations of a real bristle mark.
+  const tuftsAcross = (width: number) => {
+    const k = Math.max(3, Math.round(width / (3.4 * hs)));
+    const centres: number[] = [];
+    for (let c = 0; c < k; c++) centres.push(((c + 0.5 + (rnd() - 0.5) * 0.6) / k - 0.5) * width);
+    return centres;
+  };
+  const pullToTuft = (x: number, centres: number[]) => {
+    let best = centres[0]!;
+    for (const c of centres) if (Math.abs(c - x) < Math.abs(best - x)) best = c;
+    return x + (best - x) * preset.clump * (0.55 + 0.45 * rnd());
+  };
 
   switch (preset.shape) {
     case 'round': {
@@ -90,11 +141,15 @@ export function makeLayout(preset: BrushPreset, size: number, seed: number): Bri
         v[i] = Math.sin(a) * r;
         lenDelta[i] = -((r / R) * (r / R)) * len * 0.35 + jitter();
       }
+      if (preset.clump > 0) {
+        const centres = tuftsAcross(size);
+        for (let i = 0; i < n; i++) u[i] = pullToTuft(u[i]!, centres);
+      }
       break;
     }
     case 'fan': {
       // Few hairs on a wide arc, in small clumps with gaps between them.
-      const clumps = Math.max(4, Math.round(n / 4));
+      const clumps = Math.max(4, Math.round(preset.bristleCount / 4));
       for (let i = 0; i < n; i++) {
         const c = Math.floor((i * clumps) / n);
         const cu = ((c + 0.5) / clumps - 0.5) * size;
@@ -112,7 +167,7 @@ export function makeLayout(preset: BrushPreset, size: number, seed: number): Bri
         u[i] = ((i + 0.5) / n - 0.5) * size;
         v[i] = 0;
         lenDelta[i] = 0;
-        radius[i] = 1;
+        radius[i] = hs;
         stiffness[i] = preset.stiffness;
         mixJitter[i] = 0; // a blade carries one uniform gob of paint
       }
@@ -139,12 +194,16 @@ export function makeLayout(preset: BrushPreset, size: number, seed: number): Bri
           // Stray hairs: a few bristles stick out sideways and are a little
           // short, so the stroke edge is ragged instead of ruler-straight.
           if (preset.shape !== 'bright' && rnd() < 0.08) {
-            u[i]! += Math.sign(u[i]!) * (0.6 + rnd() * 1.2);
-            v[i]! += Math.sign(v[i]!) * (0.3 + rnd() * 0.6);
+            u[i]! += Math.sign(u[i]!) * (0.6 + rnd() * 1.2) * hs;
+            v[i]! += Math.sign(v[i]!) * (0.3 + rnd() * 0.6) * hs;
             lenDelta[i]! -= 0.4 + rnd() * 1.2;
           }
           i++;
         }
+      }
+      if (preset.clump > 0) {
+        const centres = tuftsAcross(width);
+        for (let k = 0; k < n; k++) u[k] = pullToTuft(u[k]!, centres);
       }
       if (preset.shape === 'filbert') {
         for (let k = 0; k < n; k++) {
@@ -154,7 +213,7 @@ export function makeLayout(preset: BrushPreset, size: number, seed: number): Bri
       }
     }
   }
-  return { u, v, lenDelta, stiffness, mixJitter, radius, count: n };
+  return { u, v, lenDelta, stiffness, mixJitter, radius, wFreq, wPhase, count: n };
 }
 
 export interface SplatGeometry {
@@ -179,6 +238,10 @@ export class BrushSimulator {
   private hasTheta = false;
   private lastX = 0;
   private lastY = 0;
+  /** distance travelled since `begin`, px — drives the hairs' lateral wander */
+  private dist = 0;
+  private readonly wanderAmp: number;
+  private readonly bladeSkew: number;
   private readonly len: number;
   private readonly penMax: number;
   /** The longest bristle reaches the canvas first. */
@@ -196,6 +259,10 @@ export class BrushSimulator {
     this.vx = new Float32Array(n);
     this.vy = new Float32Array(n);
     this.len = size * preset.lengthFactor;
+    // A big brush is not a magnified small one: its hairs wander about as far
+    // as a small brush's do, relative to their spacing.
+    this.wanderAmp = (size * preset.wander) / Math.sqrt(hairGrowth(preset, size));
+    this.bladeSkew = preset.shape === 'knife' ? -0.6 : 0;
     this.penMax = Math.max(1, size * preset.penetration);
     let maxDelta = -Infinity;
     for (let i = 0; i < n; i++) maxDelta = Math.max(maxDelta, this.layout.lenDelta[i]!);
@@ -205,11 +272,12 @@ export class BrushSimulator {
   begin(x: number, y: number, azimuth: number): void {
     this.lastX = x;
     this.lastY = y;
+    this.dist = 0;
     this.hasTheta = Number.isFinite(azimuth);
     this.theta = this.hasTheta ? azimuth + Math.PI / 2 : 0;
     const { u, v, count } = this.layout;
-    const c = Math.cos(this.theta);
-    const s = Math.sin(this.theta);
+    const c = Math.cos(this.theta + this.bladeSkew);
+    const s = Math.sin(this.theta + this.bladeSkew);
     for (let i = 0; i < count; i++) {
       this.tx[i] = x + u[i]! * c - v[i]! * s;
       this.ty[i] = y + u[i]! * s + v[i]! * c;
@@ -223,13 +291,30 @@ export class BrushSimulator {
     const n = this.layout.count;
     const need = steps.length * n * SPLAT_FLOATS;
     const data = out && out.length >= need ? out : new Float32Array(need);
-    const { u, v, lenDelta, stiffness, radius } = this.layout;
+    const { u, v, lenDelta, stiffness, radius, wFreq, wPhase } = this.layout;
+    const wAmp = this.wanderAmp;
     const { damping, friction, splay, tipRadius, tipRadiusGain } = this.preset;
     let count = 0;
     let bx0 = Infinity;
     let by0 = Infinity;
     let bx1 = -Infinity;
     let by1 = -Infinity;
+
+    // Without a stylus azimuth the ferrule's orientation comes from the travel.
+    // The touch-down substep has none yet, so take it from the first substep
+    // that moves: otherwise a flat or a knife lands sideways and stamps its
+    // full width as a stray line at the start of the stroke.
+    if (!this.hasTheta) {
+      for (const st of steps) {
+        const mx = st.x - this.lastX;
+        const my = st.y - this.lastY;
+        if (mx * mx + my * my > 0.0025) {
+          this.theta = Math.atan2(my, mx) + Math.PI / 2;
+          this.hasTheta = true;
+          break;
+        }
+      }
+    }
 
     for (let si = 0; si < steps.length; si++) {
       const st = steps[si]!;
@@ -255,13 +340,27 @@ export class BrushSimulator {
           this.theta += d * clamp(st.ds * 0.08, 0.02, 0.35);
         }
       }
+      // A knife is dragged at an angle, trailing like a squeegee held askew.
+      const theta = this.theta + this.bladeSkew;
       this.lastX = st.x;
       this.lastY = st.y;
+      this.dist += st.ds;
+      const dist = this.dist;
 
-      const c = Math.cos(this.theta);
-      const s = Math.sin(this.theta);
+      const c = Math.cos(theta);
+      const s = Math.sin(theta);
       const pen = st.p * this.penMax;
       const fan = 1 + splay * st.p;
+      // Front of the footprint along the travel: the farthest hair ahead.
+      const dl = Math.hypot(dx, dy);
+      const tdx = dl > 1e-4 ? dx / dl : 0;
+      const tdy = dl > 1e-4 ? dy / dl : 0;
+      let front = 0;
+      for (let i = 0; i < n; i++) {
+        const a =
+          (u[i]! * fan * c - v[i]! * fan * s) * tdx + (u[i]! * fan * s + v[i]! * fan * c) * tdy;
+        if (a > front) front = a;
+      }
       // Tilt leans the tips slightly away from the barrel and loads the
       // leading side. Kept small so the mark stays under the pen tip.
       const tiltMag = Math.sqrt(st.tiltX * st.tiltX + st.tiltY * st.tiltY);
@@ -269,7 +368,10 @@ export class BrushSimulator {
       const leanY = st.tiltY * this.len * 0.15;
 
       for (let i = 0; i < n; i++) {
-        const ru = u[i]! * fan;
+        // Lateral drift across the ferrule, two incommensurate harmonics.
+        const ph = dist * wFreq[i]! + wPhase[i]!;
+        const drift = wAmp ? wAmp * (Math.sin(ph) + 0.45 * Math.sin(ph * 2.71 + 1.3)) : 0;
+        const ru = (u[i]! + drift) * fan;
         const rv = v[i]! * fan;
         const gx = st.x + ru * c - rv * s + leanX;
         const gy = st.y + ru * s + rv * c + leanY;
@@ -317,7 +419,11 @@ export class BrushSimulator {
           data[o + 3] = force;
           data[o + 4] = vx;
           data[o + 5] = vy;
-          data[o + 6] = i;
+          const ahead = (px - st.x) * tdx + (py - st.y) * tdy;
+          data[o + 6] = packBristleLead(
+            i,
+            dl > 1e-4 ? Math.max(0, front - ahead) + r * LEAD_RADII : 0,
+          );
           data[o + 7] = si;
           count++;
           if (px - r < bx0) bx0 = px - r;
@@ -338,6 +444,8 @@ export class BrushSimulator {
 export interface LoadState {
   /** clean paint up the hair, µm·px² */
   load: number;
+  /** reservoir of a fully loaded brush; saturation = load / loadMax drives capillary flow */
+  loadMax: number;
   /** linear reflectance of the reservoir paint */
   pigment: [number, number, number];
   /** hiding power of the reservoir paint */
@@ -354,6 +462,12 @@ export interface CanvasSample {
   wet: number;
   pigment: [number, number, number];
   hiding: number;
+  /**
+   * Most paint mass (µm·px²) this contact may lift. Many contacts of one batch read the same canvas state, so
+   * the pipeline divides the wet paint under the footprint by the batch's contact overlap; without that, the
+   * hairs lift paint the canvas does not have and a scrubbed spot grows without bound.
+   */
+  pickupCap?: number;
 }
 
 export interface LoadStepResult {
@@ -377,8 +491,10 @@ export function stepLoad(
   if (force <= 0) return { deposit: 0, pickup: 0 };
   const f = Math.min(1.5, force);
   const tipCap = capacity * TIP_FRACTION;
-  const deficit = Math.max(0, tipCap - state.tipMass);
-  const dm = Math.min(state.load, deficit * REFILL_RATE * ds);
+  const sat = Math.min(1, Math.max(0, state.load / Math.max(state.loadMax, 1e-6)));
+  const deficit = Math.max(0, tipCap * tipTarget(sat) - state.tipMass);
+  const flow = REFILL_RATE * (FLOW_FLOOR + (1 - FLOW_FLOOR) * Math.pow(sat, 0.75));
+  const dm = Math.min(state.load, deficit * flow * ds);
   if (dm > 0) {
     const m = mix(state.tip, state.tipMass, state.pigment, dm);
     state.tip = [m[0], m[1], m[2]];
@@ -390,7 +506,7 @@ export function stepLoad(
   const wetHeight = canvas.height * canvas.wet;
   const fill = Math.min(1, Math.max(0, state.tipMass / tipCap));
   let pickup = preset.pickupRate * (1 + 2 * (1 - fill)) * f * ds * wetHeight;
-  pickup = Math.min(pickup, free, canvas.height * 0.5);
+  pickup = Math.min(pickup, free, canvas.pickupCap ?? wetHeight * 0.5);
   if (pickup > 0) {
     const m = mix(state.tip, state.tipMass, canvas.pigment, pickup);
     state.tip = [m[0], m[1], m[2]];
@@ -399,12 +515,60 @@ export function stepLoad(
       (state.tipHiding * state.tipMass + canvas.hiding * pickup) / (state.tipMass + pickup);
     state.tipMass += pickup;
   } else pickup = 0;
-  const deposit = Math.min(state.tipMass, state.tipMass * preset.depositRate * f * ds);
+  // A loaded tip on a thick wet film mostly slides and pushes paint aside
+  // instead of adding to it, so repeated strokes on one spot level off.
+  const slide = 1 / (1 + wetHeight / WET_SLIDE_UM);
+  const deposit = Math.min(state.tipMass, state.tipMass * preset.depositRate * f * ds * slide);
   state.tipMass -= deposit;
   return { deposit, pickup };
 }
 
 export const BRISTLE_STATE_FLOATS = 12;
+
+/** Wet film (µm) on which a tip deposits half as much as on dry canvas. Mirrors bristle_load.wgsl. */
+export const WET_SLIDE_UM = 180;
+
+/** Integral of the contact kernel over a footprint of radius r (matches splat_norm in common.wgsl). */
+export function splatArea(r: number): number {
+  return 1.5707963268 * r * r;
+}
+
+/**
+ * Mean number of contacts that cover a touched pixel within one batch: total footprint area over the area
+ * the batch touches (estimated on a 2 px grid). Pickup is shared out by this factor so a batch never lifts
+ * more paint than the canvas holds.
+ */
+export function contactOverlap(geom: Float32Array, count: number): number {
+  if (count === 0) return 1;
+  const cells = new Set<number>();
+  let area = 0;
+  for (let i = 0; i < count; i++) {
+    const o = i * SPLAT_FLOATS;
+    const x = geom[o]!;
+    const y = geom[o + 1]!;
+    const r = geom[o + 2]!;
+    area += splatArea(r);
+    const cx0 = Math.floor((x - r) / 2);
+    const cx1 = Math.floor((x + r) / 2);
+    const cy0 = Math.floor((y - r) / 2);
+    const cy1 = Math.floor((y + r) / 2);
+    for (let cy = cy0; cy <= cy1; cy++)
+      for (let cx = cx0; cx <= cx1; cx++) cells.add(((cy + 32768) << 16) | (cx + 32768));
+  }
+  // The 2 px cells overestimate the touched area at footprint edges; 0.8 compensates.
+  return Math.max(1, area / (cells.size * 4 * 0.8));
+}
+
+/** Physical ceiling on the film, µm: thicker than 3 mm and oil slumps and cracks. Also a numerical guard. */
+/** bristle_load.wgsl: the canvas is read this many tip radii ahead of each hair. */
+export const LEAD_RADII = 1.25;
+
+export const MAX_FILM_UM = 3000;
+
+/** How full the tip film is kept, as a fraction of its capacity, for a reservoir saturation 0..1. */
+export function tipTarget(sat: number): number {
+  return TIP_TARGET_MIN + (1 - TIP_TARGET_MIN) * Math.pow(sat, 0.6);
+}
 
 /* ------------------------------------------------------------------ */
 /* Initial per-bristle paint state                                      */
@@ -414,7 +578,7 @@ export const BRISTLE_STATE_FLOATS = 12;
  * Per-bristle starting pigment and load. Two pigments on one brush are never
  * perfectly mixed: each bristle carries its own ratio (seeded jitter), which
  * is where colour ribbons and streaks in a stroke come from.
- * Layout: 8 floats per bristle — [r, g, b, load, wet, 0, 0, 0].
+ * Layout: 12 floats per bristle — [r, g, b, load, wet, tipMass, hiding, fullLoad, tip r, g, b, tipHiding].
  */
 export function initialBristleState(
   preset: BrushPreset,
@@ -424,6 +588,7 @@ export function initialBristleState(
   model: PigmentModel,
 ): Float32Array {
   const capacity = brushCapacity(preset, size);
+  const reservoir = brushReservoir(preset, size);
   const n = layout.count;
   const out = new Float32Array(n * BRISTLE_STATE_FLOATS);
   const prim = pigmentById(load.primary);
@@ -440,16 +605,25 @@ export function initialBristleState(
       pig = model.mix(prim.reflectance, (1 - f) * prim.strength, sec.reflectance, f * sec.strength);
       hiding = prim.hiding * (1 - f) + sec.hiding * f;
     }
-    const total = load.amount * capacity * (1 + 0.25 * layout.mixJitter[i]!);
-    const tipMass = Math.min(total, tipCap * 0.9);
+    // Hairs never load evenly: some carry more paint than others, which is
+    // where the ridged, uneven body of a loaded stroke comes from.
+    const jitter = (1 + 0.35 * layout.mixJitter[i]!) * (preset.loadsPaint ? 1 : 0);
+    // A light dip leaves a thin film on the tips (glazes stay transparent); a
+    // deep one fills them.
+    const tipMass =
+      Math.min(Math.pow(load.amount, 1.4) * tipCap * 1.15, tipCap * TIP_OVERFILL) * jitter;
+    // Paint up the hair grows faster than linearly with how deep the brush was
+    // dipped: a light touch to the palette wets only the tips.
+    const res = Math.pow(load.amount, 1.8) * reservoir * jitter;
     const o = i * BRISTLE_STATE_FLOATS;
     out[o] = pig[0];
     out[o + 1] = pig[1];
     out[o + 2] = pig[2];
-    out[o + 3] = total - tipMass;
+    out[o + 3] = res;
     out[o + 4] = load.wetness;
     out[o + 5] = tipMass;
     out[o + 6] = hiding;
+    out[o + 7] = reservoir;
     out[o + 8] = pig[0];
     out[o + 9] = pig[1];
     out[o + 10] = pig[2];

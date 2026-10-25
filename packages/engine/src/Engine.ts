@@ -8,12 +8,13 @@
 import type {
   BrushLoad,
   CanvasSpec,
+  Layer,
   PaintingDocument,
   Stroke,
   StrokeSample,
   StudioLight,
 } from '@linseed/schema';
-import { TILE_SIZE, createEmptyDocument, cryptoId } from '@linseed/schema';
+import { BASE_LAYER_ID, TILE_SIZE, createEmptyDocument, cryptoId } from '@linseed/schema';
 import type {
   GpuBackend,
   GpuCapabilities,
@@ -22,10 +23,11 @@ import type {
   TextureFormat,
 } from './gpu/Backend';
 import { WebGpuBackend } from './gpu/webgpu/WebGpuBackend';
-import { CanvasState } from './canvas/CanvasState';
+import { CanvasState, MAX_LAYERS, groundLinear } from './canvas/CanvasState';
 import type { Rect } from './canvas/Rect';
 import { clampRect, expandRect, tilesInRect, unionRect } from './canvas/Rect';
 import { Pipeline, MAX_SUBSTEPS_PER_BATCH } from './stroke/Pipeline';
+import { IMPASTO_GAIN } from './stroke/constants';
 import { DEFAULT_SIM_PARAMS, type SimParams } from './stroke/SimParams';
 import { StrokeScheduler } from './stroke/StrokeScheduler';
 import {
@@ -34,7 +36,7 @@ import {
   initialBristleState,
   type Substep,
 } from './brush/BristleModel';
-import { brushById, type BrushPreset } from './brush/presets';
+import { brushById, hairScale, type BrushPreset } from './brush/presets';
 import {
   pigmentModels,
   kmLite as kmLiteDefault,
@@ -89,7 +91,7 @@ export class Engine {
   private _view: ViewTransform = { scale: 1, rotation: 0, tx: 0, ty: 0 };
   private _viewMode: ViewMode = 'rendered';
   private _exposure = 1.0;
-  private _background: [number, number, number] = [0.105, 0.105, 0.11];
+  private _background: [number, number, number] = [0.006, 0.006, 0.006];
   /** Set when something visible changed; idle frames are skipped entirely (battery). */
   private dirty = true;
   /** When true, per-pass GPU timings are collected (costs a little). */
@@ -129,6 +131,10 @@ export class Engine {
   private tileRev = 0;
   private destroyed = false;
   private lostReason: string | null = null;
+  /** Array slot of every paint layer (engine-local, rebuilt on load). */
+  private slotOf = new Map<string, number>();
+  /** Tiles that hold paint, per slot: what a merge has to save. */
+  private painted = new Map<number, Set<number>>();
 
   private constructor(
     backend: GpuBackend,
@@ -148,11 +154,12 @@ export class Engine {
       spacing: params.spacing,
       maxPerFrame: params.maxSubstepsPerFrame,
     });
-    this.canvasState = new CanvasState(backend, doc.canvas);
+    this.canvasState = new CanvasState(backend, doc.canvas, doc.layers.length);
     this.pigmentModelRef = pigment;
     this.pipeline = new Pipeline(backend, this.canvasState, pigment, params);
     this.renderer = new Renderer(backend, this.canvasState);
     this.history = new TileHistory(backend, this.canvasState, historyBudget);
+    this.assignSlots();
     backend.onLost((reason) => {
       this.lostReason = reason;
       this.emit('lost');
@@ -193,6 +200,7 @@ export class Engine {
       opts.offscreen ?? false,
     );
     engine.pipeline.generateSubstrate();
+    engine.syncLook();
     engine.pipeline.shadeAll();
     return engine;
   }
@@ -233,7 +241,7 @@ export class Engine {
       this.activeStroke = null;
       this.activePreset = null;
       this.scheduler.reset();
-      this.canvasState = new CanvasState(backend, this.doc.canvas);
+      this.canvasState = new CanvasState(backend, this.doc.canvas, this.doc.layers.length);
       this.pipeline = new Pipeline(backend, this.canvasState, this.pigmentModelRef, this.params);
       this.renderer = new Renderer(backend, this.canvasState);
       this.history = new TileHistory(backend, this.canvasState, this.historyBudget);
@@ -324,8 +332,29 @@ export class Engine {
 
   setLight(light: Partial<StudioLight>): void {
     this.doc.light = { ...this.doc.light, ...light };
+    // Depth and weave are baked into the normals: re-shade the whole canvas,
+    // once per frame however many slider events arrive.
+    if (this.syncLook()) this.reshadePending = true;
     this.dirty = true;
     this.scheduleDocSave();
+  }
+
+  private reshadePending = false;
+  private flushReshade(): void {
+    if (!this.reshadePending) return;
+    this.reshadePending = false;
+    this.pipeline.shadeAll();
+  }
+
+  /** Push the document's relief settings to the shade pass; true when they changed. */
+  private syncLook(): boolean {
+    const l = this.doc.light;
+    const heightScale = (l.depth ?? 1) * IMPASTO_GAIN;
+    const weave = l.weave ?? 1;
+    const look = this.pipeline.look;
+    if (look.heightScale === heightScale && look.weave === weave) return false;
+    this.pipeline.look = { heightScale, weave };
+    return true;
   }
 
   get canvasWidth(): number {
@@ -384,6 +413,7 @@ export class Engine {
 
     const timings: Promise<Map<string, number> | null>[] = [];
     let splats = 0;
+    this.flushReshade();
     if (this.activeStroke && this.sim) {
       // Fast sweeps queue more substeps than one frame processes: catch up
       // with a second batch set rather than let the paint trail the pen.
@@ -417,6 +447,8 @@ export class Engine {
       mode: this.viewMode,
       exposure: this.exposure,
       background: this.background,
+      ground: groundLinear(this.doc.canvas.ground),
+      scatterLen: this.params.scatterLen,
       timingLabel: 'render',
     });
     timings.push(rec.submit());
@@ -467,6 +499,7 @@ export class Engine {
           stepDs,
           bristleCount: this.sim.layout.count,
           dt,
+          substeps: chunk.length,
         },
         this.doc.documentTime / 1000,
         this.collectTimings,
@@ -490,6 +523,9 @@ export class Engine {
 
   beginStroke(start: StrokeStart, first: StrokeSample): void {
     if (this.activeStroke) this.endStroke();
+    // Painting on a hidden layer would be painting blind: show it.
+    const layer = this.layerById(this.doc.activeLayer);
+    if (layer && !layer.visible) this.updateLayer(layer.id, { visible: true });
     const preset = brushById(start.brushId);
     const size = Math.min(Math.max(start.size, preset.sizeRange[0]), preset.sizeRange[1]);
     const seed = (hashString(this.doc.id) ^ Math.imul(this.doc.undoCursor + 1, 0x9e3779b1)) >>> 0;
@@ -497,6 +533,8 @@ export class Engine {
     this.sim.begin(first.x, first.y, first.azimuth);
     this.activePreset = preset;
     this.pipeline.beginStroke(preset, size, this.bristleState(preset, size, start.load));
+    // Thick hairs need fewer substeps: keep the per-hair overlap, not the px step.
+    this.scheduler.opts.spacing = this.pipeline.params.spacing * hairScale(preset, size);
     this.scheduler.reset();
     this.scheduler.push([first]);
     this.history.beginStroke();
@@ -510,6 +548,7 @@ export class Engine {
       startTime: this.doc.documentTime,
       samples: [first],
       engineVersion: ENGINE_VERSION,
+      layer: this.doc.activeLayer,
     };
   }
 
@@ -552,7 +591,9 @@ export class Engine {
     doc.strokes.push(stroke);
     doc.undoCursor = doc.strokes.length;
     doc.modifiedAt = Date.now();
-    void this.persistTiles(tiles);
+    const slot = this.canvasState.activeSlot;
+    for (const t of tiles) this.painted.get(slot)?.add(t);
+    void this.persistTiles(tiles, slot);
     this.scheduleDocSave();
     this.emit('change');
   }
@@ -569,15 +610,19 @@ export class Engine {
   undo(): void {
     if (!this.history.canUndo) return;
     const rec = this.backend.beginCommands('undo');
-    const rect = this.history.undo(rec);
+    const res = this.history.undo(rec);
     void rec.submit();
-    if (rect) void this.pipeline.shade(expandRect(rect, 8));
+    if (res) {
+      void this.pipeline.shade(expandRect(res.rect, 8));
+      this.pipeline.assumeWet(this.doc.documentTime / 1000, [res.layer]);
+    }
     this.dirty = true;
     this.doc.undoCursor = Math.max(0, this.doc.undoCursor - 1);
     this.doc.modifiedAt = Date.now();
-    if (rect)
+    if (res)
       void this.persistTiles(
-        tilesInRect(rect, TILE_SIZE, this.canvasState.tilesPerRow, this.canvasState.tileRows),
+        tilesInRect(res.rect, TILE_SIZE, this.canvasState.tilesPerRow, this.canvasState.tileRows),
+        res.layer,
       );
     this.scheduleDocSave();
     this.emit('change');
@@ -586,16 +631,204 @@ export class Engine {
   redo(): void {
     if (!this.history.canRedo) return;
     const rec = this.backend.beginCommands('redo');
-    const rect = this.history.redo(rec);
+    const res = this.history.redo(rec);
     void rec.submit();
-    if (rect) void this.pipeline.shade(expandRect(rect, 8));
+    if (res) {
+      void this.pipeline.shade(expandRect(res.rect, 8));
+      this.pipeline.assumeWet(this.doc.documentTime / 1000, [res.layer]);
+    }
     this.dirty = true;
     this.doc.undoCursor = Math.min(this.doc.strokes.length, this.doc.undoCursor + 1);
     this.doc.modifiedAt = Date.now();
-    if (rect)
+    if (res)
       void this.persistTiles(
-        tilesInRect(rect, TILE_SIZE, this.canvasState.tilesPerRow, this.canvasState.tileRows),
+        tilesInRect(res.rect, TILE_SIZE, this.canvasState.tilesPerRow, this.canvasState.tileRows),
+        res.layer,
       );
+    this.scheduleDocSave();
+    this.emit('change');
+  }
+
+  /* ------------------------------------------------------------ layers */
+
+  /** Most layers a painting can have (each costs ~20 bytes per canvas pixel of GPU memory). */
+  readonly maxLayers = MAX_LAYERS;
+
+  /** Paint layers, bottom to top. */
+  get layers(): readonly Layer[] {
+    return this.doc.layers;
+  }
+
+  /** The layer strokes go to. Wet paint only mixes with paint on the same layer. */
+  get activeLayer(): string {
+    return this.doc.activeLayer;
+  }
+
+  private layerById(id: string): Layer | undefined {
+    return this.doc.layers.find((l) => l.id === id);
+  }
+
+  private layerOfSlot(slot: number): string | undefined {
+    for (const [id, s] of this.slotOf) if (s === slot) return id;
+    return undefined;
+  }
+
+  /** Give every layer of the document a slot, in order, and point the simulation at the active one. */
+  private assignSlots(): void {
+    this.slotOf.clear();
+    this.painted.clear();
+    this.doc.layers.forEach((l, i) => {
+      this.slotOf.set(l.id, i);
+      this.painted.set(i, new Set());
+    });
+    if (!this.slotOf.has(this.doc.activeLayer))
+      this.doc.activeLayer = this.doc.layers[this.doc.layers.length - 1]!.id;
+    this.canvasState.setActiveSlot(this.slotOf.get(this.doc.activeLayer)!);
+    this.syncStack();
+  }
+
+  /** Tell the renderer and the relief which slots to composite, in order. */
+  private syncStack(): void {
+    this.canvasState.setStack(
+      this.doc.layers.map((l) => ({
+        slot: this.slotOf.get(l.id)!,
+        weight: l.visible ? l.opacity : 0,
+      })),
+    );
+    this.reshadePending = true;
+    this.dirty = true;
+  }
+
+  private layersChanged(): void {
+    this.syncStack();
+    this.doc.modifiedAt = Date.now();
+    this.scheduleDocSave();
+    this.emit('change');
+  }
+
+  /** Add an empty layer above the active one and make it active. Null when the stack is full. */
+  addLayer(): string | null {
+    if (this.doc.layers.length >= MAX_LAYERS) return null;
+    if (this.activeStroke) this.endStroke();
+    const used = new Set(this.slotOf.values());
+    let slot = 0;
+    while (used.has(slot)) slot++;
+    if (slot >= this.canvasState.capacity) this.canvasState.grow(slot + 1);
+    else this.canvasState.clearSlot(slot);
+    const taken = new Set(this.doc.layers.map((l) => l.name));
+    let k = this.doc.layers.length + 1;
+    while (taken.has(`Layer ${k}`)) k++;
+    const id = cryptoId();
+    const at = this.doc.layers.findIndex((l) => l.id === this.doc.activeLayer) + 1;
+    this.doc.layers.splice(at, 0, { id, name: `Layer ${k}`, visible: true, opacity: 1 });
+    this.slotOf.set(id, slot);
+    this.painted.set(slot, new Set());
+    this.setActiveLayer(id);
+    return id;
+  }
+
+  setActiveLayer(id: string): void {
+    const slot = this.slotOf.get(id);
+    if (slot === undefined) return;
+    if (this.activeStroke) this.endStroke();
+    this.doc.activeLayer = id;
+    this.canvasState.setActiveSlot(slot);
+    this.layersChanged();
+  }
+
+  /** Rename, show/hide or fade a layer. */
+  updateLayer(id: string, patch: Partial<Pick<Layer, 'name' | 'visible' | 'opacity'>>): void {
+    const l = this.layerById(id);
+    if (!l) return;
+    if (patch.name !== undefined) l.name = patch.name.trim().slice(0, 40) || l.name;
+    if (patch.visible !== undefined) l.visible = patch.visible;
+    if (patch.opacity !== undefined) l.opacity = Math.min(1, Math.max(0, patch.opacity));
+    this.layersChanged();
+  }
+
+  /** Move a layer to position `index` (0 = bottom). */
+  moveLayer(id: string, index: number): void {
+    const from = this.doc.layers.findIndex((l) => l.id === id);
+    if (from < 0) return;
+    const to = Math.min(this.doc.layers.length - 1, Math.max(0, index));
+    if (to === from) return;
+    const [l] = this.doc.layers.splice(from, 1);
+    this.doc.layers.splice(to, 0, l!);
+    this.layersChanged();
+  }
+
+  /** Delete a layer and its paint. The last layer cannot be deleted. */
+  async deleteLayer(id: string): Promise<boolean> {
+    const i = this.doc.layers.findIndex((l) => l.id === id);
+    if (i < 0 || this.doc.layers.length <= 1) return false;
+    if (this.activeStroke) this.endStroke();
+    const slot = this.slotOf.get(id)!;
+    this.doc.layers.splice(i, 1);
+    this.slotOf.delete(id);
+    this.painted.delete(slot);
+    this.history.dropLayer(slot);
+    if (this.doc.activeLayer === id) {
+      const next = this.doc.layers[Math.max(0, i - 1)]!;
+      this.doc.activeLayer = next.id;
+      this.canvasState.setActiveSlot(this.slotOf.get(next.id)!);
+    }
+    this.layersChanged();
+    if (this.persistence) {
+      await this.persistChain;
+      await this.persistence.deleteLayerTiles(this.doc.id, id);
+    }
+    return true;
+  }
+
+  /**
+   * Merge a layer into the one beneath it: the paint is combined as it is
+   * seen (glazes tint, opaque paint covers) and the relief adds up. Undo
+   * history of both layers is dropped. False when there is no layer below.
+   */
+  mergeDown(id: string): boolean {
+    const i = this.doc.layers.findIndex((l) => l.id === id);
+    if (i <= 0) return false;
+    if (this.activeStroke) this.endStroke();
+    const top = this.doc.layers[i]!;
+    const low = this.doc.layers[i - 1]!;
+    const ts = this.slotOf.get(top.id)!;
+    const ls = this.slotOf.get(low.id)!;
+    this.pipeline.mergeLayers(ts, ls, top.visible ? top.opacity : 0);
+    const tiles = new Set([...(this.painted.get(ts) ?? []), ...(this.painted.get(ls) ?? [])]);
+    this.painted.set(ls, tiles);
+    this.history.dropLayer(ts);
+    this.history.dropLayer(ls);
+    this.doc.layers.splice(i, 1);
+    this.slotOf.delete(top.id);
+    this.painted.delete(ts);
+    if (this.doc.activeLayer === top.id || this.doc.activeLayer === low.id) {
+      this.doc.activeLayer = low.id;
+      this.canvasState.setActiveSlot(ls);
+    }
+    this.pipeline.assumeWet(this.doc.documentTime / 1000, [ls]);
+    this.layersChanged();
+    void this.persistTiles([...tiles], ls).then(() =>
+      this.persistence?.deleteLayerTiles(this.doc.id, top.id),
+    );
+    return true;
+  }
+
+  /* ------------------------------------------------------------ canvas */
+
+  /**
+   * Change the ground of the current painting: canvas texture, primer colour
+   * and imperfections. Size and aspect ratio need a new painting.
+   */
+  setGround(
+    patch: Partial<Pick<CanvasSpec, 'substratePreset' | 'ground' | 'imperfections'>>,
+  ): void {
+    this.doc.canvas = { ...this.doc.canvas, ...patch };
+    this.canvasState.spec = this.doc.canvas;
+    if (patch.substratePreset !== undefined || patch.imperfections !== undefined)
+      this.pipeline.generateSubstrate();
+    this.reshadePending = true;
+    this.dirty = true;
+    this.doc.modifiedAt = Date.now();
     this.scheduleDocSave();
     this.emit('change');
   }
@@ -657,7 +890,7 @@ export class Engine {
     this.doc = doc;
     this.history.clear();
     if (same) {
-      this.canvasState.clear();
+      this.canvasState.clear(doc.layers.length);
       // The substrate depends on the seed/preset: regenerate in place.
       this.canvasState.spec = doc.canvas;
     } else {
@@ -665,15 +898,18 @@ export class Engine {
       this.renderer.destroy();
       this.history.destroy();
       this.canvasState.destroy();
-      this.canvasState = new CanvasState(this.backend, doc.canvas);
+      this.canvasState = new CanvasState(this.backend, doc.canvas, doc.layers.length);
       this.pipeline = new Pipeline(this.backend, this.canvasState, this.pigment, this.params);
       this.renderer = new Renderer(this.backend, this.canvasState);
       this.history = new TileHistory(this.backend, this.canvasState, this.historyBudget);
     }
+    this.assignSlots();
     this.pipeline.generateSubstrate();
     for (const t of tiles) {
       const r = this.canvasState.tileRect(t.tile);
       if (r.w !== t.w || r.h !== t.h) continue;
+      const slot = this.slotOf.get(t.layer ?? BASE_LAYER_ID);
+      if (slot === undefined) continue; // tiles of a layer that no longer exists
       if (
         t.paint.byteLength < 64 * 512 ||
         t.height.byteLength < 64 * 256 ||
@@ -688,6 +924,7 @@ export class Engine {
         r.h,
         new Uint8Array(t.paint),
         512,
+        slot,
       );
       this.backend.writeTexture(
         this.canvasState.height_,
@@ -697,6 +934,7 @@ export class Engine {
         r.h,
         new Uint8Array(t.height),
         256,
+        slot,
       );
       this.backend.writeTexture(
         this.canvasState.phys,
@@ -706,8 +944,11 @@ export class Engine {
         r.h,
         new Uint8Array(t.phys),
         512,
+        slot,
       );
+      this.painted.get(slot)?.add(t.tile);
     }
+    this.syncLook();
     this.pipeline.shadeAll();
     if (tiles.length) this.pipeline.assumeWet(doc.documentTime / 1000);
     this.dirty = true;
@@ -737,8 +978,8 @@ export class Engine {
     }
   }
 
-  /** Read tiles back from the GPU (three planes, raw bytes). */
-  async readTiles(tiles: number[]): Promise<TilePlanes[]> {
+  /** Read tiles of one layer slot (default: the active layer) back from the GPU (three planes, raw bytes). */
+  async readTiles(tiles: number[], slot = this.canvasState.activeSlot): Promise<TilePlanes[]> {
     const out: TilePlanes[] = [];
     const CHUNK = 128;
     const TILE_BYTES = 64 * 512 + 64 * 256 + 64 * 512;
@@ -753,7 +994,17 @@ export class Engine {
       part.forEach((tile, k) => {
         const r = this.canvasState.tileRect(tile);
         const off = k * TILE_BYTES;
-        rec.copyTextureToBuffer(this.canvasState.paint, r.x, r.y, r.w, r.h, staging, off, 512);
+        rec.copyTextureToBuffer(
+          this.canvasState.paint,
+          r.x,
+          r.y,
+          r.w,
+          r.h,
+          staging,
+          off,
+          512,
+          slot,
+        );
         rec.copyTextureToBuffer(
           this.canvasState.height_,
           r.x,
@@ -763,6 +1014,7 @@ export class Engine {
           staging,
           off + 64 * 512,
           256,
+          slot,
         );
         rec.copyTextureToBuffer(
           this.canvasState.phys,
@@ -773,6 +1025,7 @@ export class Engine {
           staging,
           off + 64 * 512 + 64 * 256,
           512,
+          slot,
         );
       });
       await rec.submit();
@@ -811,15 +1064,17 @@ export class Engine {
   /** Tile autosaves are serialised so an older readback can never overwrite a newer one. */
   private persistChain: Promise<void> = Promise.resolve();
 
-  private persistTiles(tiles: number[]): Promise<void> {
+  private persistTiles(tiles: number[], slot = this.canvasState.activeSlot): Promise<void> {
     if (!this.persistence || !tiles.length) return Promise.resolve();
     const docId = this.doc.id;
+    const layer = this.layerOfSlot(slot);
+    if (!layer) return Promise.resolve();
     const rev = ++this.tileRev;
     this.persistChain = this.persistChain.then(async () => {
       try {
-        const planes = await this.readTiles(tiles);
+        const planes = await this.readTiles(tiles, slot);
         if (this.destroyed) return;
-        await this.persistence!.saveTiles(docId, rev, planes);
+        await this.persistence!.saveTiles(docId, rev, planes, layer);
       } catch (err) {
         if (err instanceof StorageFullError) this.emit('storage-full');
         else console.warn('[linseed] tile autosave failed', err);
@@ -831,7 +1086,11 @@ export class Engine {
   /* ------------------------------------------------------------ export */
 
   exportPixels(): Promise<{ width: number; height: number; data: Uint8ClampedArray }> {
-    return this.renderer.renderToPixels(this.doc.light, this.exposure);
+    this.flushReshade();
+    return this.renderer.renderToPixels(this.doc.light, this.exposure, {
+      ground: groundLinear(this.doc.canvas.ground),
+      scatterLen: this.params.scatterLen,
+    });
   }
 
   /** Debug readback of a single pixel's physical state (Lab). */
@@ -857,9 +1116,11 @@ export class Engine {
       usage: { mapRead: true, copyDst: true },
     });
     const rec = this.backend.beginCommands('probe');
-    rec.copyTextureToBuffer(this.canvasState.paint, px, py, 1, 1, staging, 0, 256);
-    rec.copyTextureToBuffer(this.canvasState.height_, px, py, 1, 1, staging, 256, 256);
-    rec.copyTextureToBuffer(this.canvasState.phys, px, py, 1, 1, staging, 512, 256);
+    const c = this.canvasState;
+    const slot = c.activeSlot;
+    rec.copyTextureToBuffer(c.paint, px, py, 1, 1, staging, 0, 256, slot);
+    rec.copyTextureToBuffer(c.height_, px, py, 1, 1, staging, 256, 256, slot);
+    rec.copyTextureToBuffer(c.phys, px, py, 1, 1, staging, 512, 256, slot);
     await rec.submit();
     const buf = await this.backend.readBuffer(staging, 768);
     staging.destroy();

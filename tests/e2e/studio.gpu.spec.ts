@@ -177,7 +177,13 @@ test('GPU and CPU twin agree on the milestone stroke', async ({ page }) => {
         __linseed: { engine: { newDocument(spec: unknown, title: string): Promise<void> } };
       };
       await w.__linseed.engine.newDocument(
-        { width: W, height: H, substratePreset: 'linen-medium', substrateSeed: 7 },
+        {
+          width: W,
+          height: H,
+          substratePreset: 'linen-medium',
+          substrateSeed: 7,
+          imperfections: 0.25,
+        },
         'parity',
       );
     },
@@ -197,7 +203,7 @@ test('GPU and CPU twin agree on the milestone stroke', async ({ page }) => {
   const gpu = await exportPixels(page);
   expect(gpu.width).toBe(W);
 
-  const cpu = new CpuPipeline({ width: W, height: H, seed: 7 });
+  const cpu = new CpuPipeline({ width: W, height: H, seed: 7, imperfections: 0.25 });
   cpu.stroke({
     preset: brushById('hog-flat'),
     size: 34,

@@ -8,24 +8,36 @@
  * pixel by pixel on real hardware. Keep every formula here in sync with the
  * shader of the same name.
  */
-import type { BrushLoad, StrokeSample, StudioLight } from '@linseed/schema';
+import type { BrushLoad, StrokeSample, StudioLightInput } from '@linseed/schema';
 import {
   BrushSimulator,
   SPLAT_FLOATS,
   BRISTLE_STATE_FLOATS,
+  contactOverlap,
+  MAX_FILM_UM,
+  splatArea,
   initialBristleState,
   stepLoad,
+  splatBristle,
+  splatLead,
   type LoadState,
   type Substep,
 } from '../brush/BristleModel';
-import { brushCapacity, TIP_FRACTION, type BrushPreset } from '../brush/presets';
+import { brushCapacity, hairScale, TIP_FRACTION, type BrushPreset } from '../brush/presets';
 import { kmLiteMath, type PigmentMath, type RGB } from '../pigment/PigmentMath';
 import { StrokeScheduler } from '../stroke/StrokeScheduler';
 import { DEFAULT_SIM_PARAMS, type SimParams } from '../stroke/SimParams';
-import { SUBSTRATE_PRESETS } from '../canvas/CanvasState';
+import {
+  GROUND_REF,
+  SUBSTRATE_INDEX,
+  SUBSTRATE_PRESETS,
+  groundLinear,
+} from '../canvas/CanvasState';
 import { lightDirection } from '../render/light';
+import { IMPASTO_GAIN } from '../stroke/constants';
 import { MAX_SUBSTEPS_PER_BATCH } from '../stroke/constants';
 import type { CanvasSpec } from '@linseed/schema';
+import { DEFAULT_GROUND } from '@linseed/schema';
 
 const TAU = Math.PI * 2;
 const fract = (x: number) => x - Math.floor(x);
@@ -70,6 +82,10 @@ export interface CpuOptions {
   pxPitchUm?: number;
   substratePreset?: CanvasSpec['substratePreset'];
   seed?: number;
+  /** Ground imperfections 0..1 (substrate.wgsl). */
+  imperfections?: number;
+  /** Primed ground colour, sRGB hex. */
+  ground?: string;
   params?: Partial<SimParams>;
   pigment?: PigmentMath;
 }
@@ -86,6 +102,8 @@ export class CpuPipeline {
   readonly w: number;
   readonly h: number;
   readonly pxPitch: number;
+  /** render.wgsl / shade.wgsl relief settings (Engine.syncLook) */
+  look = { heightScale: IMPASTO_GAIN, weave: 1 };
   readonly params: SimParams;
   readonly pigment: PigmentMath;
   readonly spec: CanvasSpec;
@@ -109,6 +127,8 @@ export class CpuPipeline {
   private velX: Float32Array;
   private velY: Float32Array;
   private velW: Float32Array;
+  private subMin: Float32Array;
+  private subMax: Float32Array;
 
   constructor(o: CpuOptions) {
     this.w = o.width;
@@ -126,6 +146,8 @@ export class CpuPipeline {
       pxPitchUm: this.pxPitch,
       substratePreset: o.substratePreset ?? 'linen-medium',
       substrateSeed: o.seed ?? 7,
+      ground: o.ground ?? DEFAULT_GROUND,
+      imperfections: o.imperfections ?? 0,
     };
     const n = this.w * this.h;
     this.paint = new Float32Array(n * 4);
@@ -139,6 +161,8 @@ export class CpuPipeline {
     this.velX = new Float32Array(n);
     this.velY = new Float32Array(n);
     this.velW = new Float32Array(n);
+    this.subMin = new Float32Array(n);
+    this.subMax = new Float32Array(n);
     this.generateSubstrate();
   }
 
@@ -148,9 +172,8 @@ export class CpuPipeline {
     const seed = (this.spec.substrateSeed % 1000) / 7;
     const per = Math.max(2, pr.periodPx);
     const gesso = pr.gesso;
-    const presetIndex = ['linen-fine', 'linen-medium', 'cotton-coarse', 'panel-smooth'].indexOf(
-      this.spec.substratePreset,
-    );
+    const presetIndex = SUBSTRATE_INDEX[this.spec.substratePreset];
+    const k = this.spec.imperfections ?? 0;
     for (let py = 0; py < this.h; py++) {
       for (let px = 0; px < this.w; px++) {
         const fx = px + 0.5;
@@ -169,21 +192,59 @@ export class CpuPipeline {
         let relief = Math.max(warp * (0.55 + 0.45 * over), weft * (1 - 0.45 * over));
         const tv = vnoise(cx * 3.1 + seed * 3, y / per + seed * 3) * 0.25;
         relief *= 0.85 + tv;
+        if (presetIndex === 4) {
+          const knot = smoothstep(0.55, 0.9, vnoise(cx * 5.7 + seed, y / (per * 3) + seed));
+          relief =
+            relief * (0.75 + 0.5 * vnoise(x / (per * 0.7) + seed * 2, y / (per * 2.5) + seed * 2)) +
+            knot * 0.25 * warp;
+        }
         const fiber = hash21(fx + seed, fy + seed);
         relief += (fiber - 0.5) * 0.08;
         relief = mix(relief, Math.max(relief, gesso * 0.75), gesso);
         if (presetIndex === 3)
           relief = 0.5 + (vnoise(fx / 5 + seed, fy / 5 + seed) - 0.5) * 0.1 + (fiber - 0.5) * 0.03;
-        relief = clamp01(relief);
-        const absorb = clamp01(
+        if (presetIndex === 5)
+          relief =
+            0.45 +
+            (vnoise(fx / 2.5 + seed, fy / 2.5 + seed) - 0.5) * 0.35 +
+            (vnoise(fx / 7 + seed * 2, fy / 7 + seed * 2) - 0.5) * 0.35 +
+            (vnoise(fx / 19 + seed * 3, fy / 19 + seed * 3) - 0.5) * 0.2 +
+            (fiber - 0.5) * 0.06;
+        let absorb =
           pr.absorb +
-            (vnoise(fx / 23 + seed * 7, fy / 23 + seed * 7) - 0.5) * 0.4 +
-            (vnoise(fx / 3 + seed, fy / 3 + seed) - 0.5) * 0.1,
-        );
+          (vnoise(fx / 23 + seed * 7, fy / 23 + seed * 7) - 0.5) * 0.4 +
+          (vnoise(fx / 3 + seed, fy / 3 + seed) - 0.5) * 0.1;
+        let tone = fiber;
+        if (k > 0) {
+          const ang = seed * 1.7;
+          const dx = Math.cos(ang),
+            dy = Math.sin(ang);
+          const along = fx * dx + fy * dy;
+          const across = -fx * dy + fy * dx;
+          const streak = vnoise(along / 160 + seed * 5, across / 7 + seed * 5) - 0.5;
+          relief += k * 0.22 * streak;
+          absorb += k * 0.2 * streak;
+          const woven = presetIndex === 3 || presetIndex === 5 ? 0 : 1;
+          const slub = smoothstep(
+            0.86,
+            0.97,
+            vnoise(cx * 7.3 + seed * 11, y / (per * 5) + seed * 11),
+          );
+          relief += k * 0.35 * slub * warp * woven;
+          const stain =
+            vnoise(fx / 210 + seed * 13, fy / 210 + seed * 13) * 0.7 +
+            vnoise(fx / 60 + seed * 3, fy / 60 + seed * 3) * 0.3;
+          const speck =
+            hash21(Math.floor(fx / 2) + seed * 0.37, Math.floor(fy / 2) + seed * 0.37) >= 0.9985
+              ? 1
+              : 0;
+          tone = mix(fiber, stain, k * 0.6) * (1 - speck * k * 0.8);
+        }
+        relief = clamp01(relief);
         const o = (py * this.w + px) * 4;
         this.substrate[o] = relief;
-        this.substrate[o + 1] = absorb;
-        this.substrate[o + 2] = fiber;
+        this.substrate[o + 1] = clamp01(absorb);
+        this.substrate[o + 2] = tone;
         this.substrate[o + 3] = 1;
       }
     }
@@ -200,7 +261,10 @@ export class CpuPipeline {
     sim.begin(first.x, first.y, first.azimuth);
     const bstate = initialBristleState(s.preset, s.size, s.load, sim.layout, this.pigment);
     this.capacity = brushCapacity(s.preset, s.size);
-    const sched = new StrokeScheduler({ spacing: this.params.spacing, maxPerFrame: 1e9 });
+    const sched = new StrokeScheduler({
+      spacing: this.params.spacing * hairScale(s.preset, s.size),
+      maxPerFrame: 1e9,
+    });
     sched.push(s.samples);
     const steps = sched.take();
     const scratch = new Float32Array(sim.layout.count * MAX_SUBSTEPS_PER_BATCH * SPLAT_FLOATS);
@@ -225,15 +289,17 @@ export class CpuPipeline {
     dt: number,
   ): void {
     const n = bstate.length / BRISTLE_STATE_FLOATS;
+    const overlap = contactOverlap(g, count);
     // ---- bristle_load.wgsl (per bristle, substep order) via the shared CPU twin
     const sout = new Float32Array(count * 8);
     const order: number[][] = Array.from({ length: n }, () => []);
-    for (let i = 0; i < count; i++) order[g[i * SPLAT_FLOATS + 6]!]!.push(i);
+    for (let i = 0; i < count; i++) order[splatBristle(g[i * SPLAT_FLOATS + 6]!)]!.push(i);
     for (let bi = 0; bi < n; bi++) {
       const o8 = bi * BRISTLE_STATE_FLOATS;
       const st: LoadState = {
         pigment: [bstate[o8]!, bstate[o8 + 1]!, bstate[o8 + 2]!],
         load: bstate[o8 + 3]!,
+        loadMax: bstate[o8 + 7]!,
         wet: bstate[o8 + 4]!,
         tipMass: bstate[o8 + 5]!,
         hiding: bstate[o8 + 6]!,
@@ -245,8 +311,10 @@ export class CpuPipeline {
         const force = Math.min(g[o + 3]!, 1.5);
         const speed = Math.hypot(g[o + 4]!, g[o + 5]!);
         const ds = steps[g[o + 7]!]!.ds * (0.55 + 0.45 / (1 + speed / 1200));
-        const px = Math.min(this.w - 1, Math.max(0, Math.floor(g[o]!)));
-        const py = Math.min(this.h - 1, Math.max(0, Math.floor(g[o + 1]!)));
+        // bristle_load.wgsl: read the canvas where the brush meets it, ahead of the hair.
+        const lead = speed > 1 ? splatLead(g[o + 6]!) / Math.max(speed, 1e-3) : 0;
+        const px = Math.min(this.w - 1, Math.max(0, Math.floor(g[o]! + g[o + 4]! * lead)));
+        const py = Math.min(this.h - 1, Math.max(0, Math.floor(g[o + 1]! + g[o + 5]! * lead)));
         const q = py * this.w + px;
         const r = stepLoad(
           st,
@@ -259,6 +327,7 @@ export class CpuPipeline {
             wet: this.phys[q * 4]!,
             pigment: [this.paint[q * 4]!, this.paint[q * 4 + 1]!, this.paint[q * 4 + 2]!],
             hiding: this.phys[q * 4 + 3]!,
+            pickupCap: (this.height[q]! * this.phys[q * 4]! * splatArea(g[o + 2]!) * 0.5) / overlap,
           },
           this.pigment.mix,
         );
@@ -287,7 +356,7 @@ export class CpuPipeline {
     // ---- deposit.wgsl (per splat × pixels == per pixel × splats in index order)
     const kCov = this.params.kCov;
     const scatterLen = this.params.scatterLen;
-    const GROUND: RGB = [0.76, 0.7, 0.59];
+    const GROUND: RGB = [0.82, 0.78, 0.7];
     const grooveCap = this.params.grooveCap;
     const grooveK = preset.groove;
     const P = this.paint;
@@ -329,7 +398,7 @@ export class CpuPipeline {
           const thr = 1.1 - 1.3 * fill;
           const band = (0.15 + 0.08 * Math.max(r - 1, 0)) * (1 + 2 * burial);
           const gate = smoothstep(thr - band, thr + band, surfaceTop);
-          const dep = dep0 * w * gate;
+          const dep = Math.min(dep0 * w * gate, Math.max(0, MAX_FILM_UM - h));
           if (dep > 0) {
             const hOld = h;
             const wetOld = Q[q * 4]!;
@@ -355,11 +424,11 @@ export class CpuPipeline {
             P[q * 4 + 1] = layered[1];
             P[q * 4 + 2] = layered[2];
             h = hOld + dep;
-            let wetNew = (wetOld * hOld + bwet * dep) / Math.max(h, 1e-4);
+            let wetNew = clamp01((wetOld * hOld + bwet * dep) / Math.max(h, 1e-4));
             if (hOld < 4) wetNew *= 1 - this.substrate[q * 4 + 1]! * 0.35;
             Q[q * 4] = wetNew;
             Q[q * 4 + 1] = mix(0.92, 0.28, wetNew);
-            Q[q * 4 + 2] = mix(Q[q * 4 + 2]!, 0.4, dep / Math.max(h, 1e-4));
+            Q[q * 4 + 2] = mix(Q[q * 4 + 2]!, preset.finish, dep / Math.max(h, 1e-4));
             Q[q * 4 + 3] = (filmHiding * hOld + bhide * dep) / Math.max(h, 1e-4);
           }
           if (h > 0.5 && Q[q * 4]! > 0.02) {
@@ -372,7 +441,7 @@ export class CpuPipeline {
       }
     }
 
-    if (this.params.passes.displace) this.displace(g, count, dt);
+    if (this.params.passes.displace) this.displace(g, count, dt, steps.length);
     if (this.params.passes.mixwet) this.mixwet(g, count);
   }
 
@@ -381,11 +450,13 @@ export class CpuPipeline {
   }
 
   /* ---- displace.wgsl ------------------------------------------------ */
-  private displace(g: Float32Array, count: number, dt: number): void {
+  private displace(g: Float32Array, count: number, dt: number, substeps: number): void {
     const { w, h } = this;
     this.velX.fill(0);
     this.velY.fill(0);
     this.velW.fill(0);
+    this.subMin.fill(1e9);
+    this.subMax.fill(-1);
     let bx0 = w,
       by0 = h,
       bx1 = 0,
@@ -418,6 +489,9 @@ export class CpuPipeline {
           this.velX[q]! += (vx + dx * radial) * wk;
           this.velY[q]! += (vy + dy * radial) * wk;
           this.velW[q]! += wk;
+          const si = g[o + 7]!;
+          if (si < this.subMin[q]!) this.subMin[q] = si;
+          if (si > this.subMax[q]!) this.subMax[q] = si;
         }
       }
     }
@@ -440,12 +514,15 @@ export class CpuPipeline {
         const hq = sH[q]!;
         const mob = this.mobile(q, sQ) * gain;
         if (mob < 1e-3 || hq < 0.1) continue;
-        let dxp = vx * dt * mob * 0.35;
-        let dyp = vy * dt * mob * 0.35;
+        // displace.wgsl: only the substeps that touched this pixel count.
+        const contact = clamp01((this.subMax[q]! - this.subMin[q]! + 1) / Math.max(substeps, 1));
+        let dxp = vx * dt * contact * mob * 0.5;
+        let dyp = vy * dt * contact * mob * 0.5;
         const dl = Math.hypot(dxp, dyp);
-        if (dl > 2) {
-          dxp *= 2 / dl;
-          dyp *= 2 / dl;
+        const maxD = 3 * contact;
+        if (dl > maxD) {
+          dxp *= maxD / dl;
+          dyp *= maxD / dl;
         }
         const srcx = px + 0.5 - dxp;
         const srcy = py + 0.5 - dyp;
@@ -471,8 +548,8 @@ export class CpuPipeline {
         const mobSrc = clamp01(qsw * (1 - qsv));
         const hStatic = hq * (1 - mob);
         const hMobile = hs * mobSrc;
-        let hNew = hStatic + hMobile;
-        const press = clamp01(wsum) * mob * 0.3;
+        let hNew = Math.min(hStatic + hMobile, Math.max(hq, hs));
+        const press = clamp01(wsum) * mob * 0.3 * contact;
         if (press > 1e-3) {
           const lx = Math.min(w - 2, Math.max(1, px));
           const ly = Math.min(h - 2, Math.max(1, py));
@@ -483,7 +560,7 @@ export class CpuPipeline {
         let pig: RGB = [sP[q * 4]!, sP[q * 4 + 1]!, sP[q * 4 + 2]!];
         if (hMobile > 1e-3) pig = this.pigment.mix(pig, Math.max(hStatic, 1e-3), ps, hMobile);
         const cov = Math.max(sP[q * 4 + 3]!, pa * clamp01(hMobile / (hMobile + 2)));
-        const wet = (sQ[q * 4]! * hStatic + qsw * hMobile) / Math.max(hNew, 1e-4);
+        const wet = clamp01((sQ[q * 4]! * hStatic + qsw * hMobile) / Math.max(hNew, 1e-4));
         P[q * 4] = pig[0];
         P[q * 4 + 1] = pig[1];
         P[q * 4 + 2] = pig[2];
@@ -574,7 +651,7 @@ export class CpuPipeline {
       const dried = wet0 - wet;
       Q[q * 4] = wet;
       Q[q * 4 + 1] = mix(0.92, 0.28, wet);
-      Q[q * 4 + 2] = mix(Q[q * 4 + 2]!, 0.45, clamp01(dried * 2));
+      Q[q * 4 + 2] = Math.min(Q[q * 4 + 2]! + 0.1 * dried, 1);
     }
     this.docTime += seconds;
   }
@@ -587,7 +664,9 @@ export class CpuPipeline {
     const h = this.height[q]!;
     const relief = this.reliefUm;
     const burial = clamp01(h / (2 * relief + 1));
-    return h + this.substrate[q * 4]! * relief * (1 - burial);
+    return (
+      h * this.look.heightScale + this.substrate[q * 4]! * relief * this.look.weave * (1 - burial)
+    );
   }
 
   computeShade(): void {
@@ -605,8 +684,10 @@ export class CpuPipeline {
         const h02 = H(-1, 1),
           h12 = H(0, 1),
           h22 = H(1, 1);
-        const dx = (h20 + 2 * h21 + h22 - (h00 + 2 * h01 + h02)) / (8 * pitch);
-        const dy = (h02 + 2 * h12 + h22 - (h00 + 2 * h10 + h20)) / (8 * pitch);
+        const sdx = (h20 + 2 * h21 + h22 - (h00 + 2 * h01 + h02)) / (8 * pitch);
+        const sdy = (h02 + 2 * h12 + h22 - (h00 + 2 * h10 + h20)) / (8 * pitch);
+        const dx = mix(sdx, (h21 - h01) / (2 * pitch), 0.65);
+        const dy = mix(sdy, (h12 - h10) / (2 * pitch), 0.65);
         const len = Math.hypot(dx, dy, 1);
         let occ = 0;
         for (let d = 0; d < 8; d++) {
@@ -624,7 +705,7 @@ export class CpuPipeline {
         const o = (py * this.w + px) * 4;
         S[o] = -dx / len;
         S[o + 1] = -dy / len;
-        S[o + 2] = clamp01(1 - (occ / 8) * 1.1);
+        S[o + 2] = clamp01(1 - (occ / 8) * 0.75);
         S[o + 3] = 0;
       }
     }
@@ -632,35 +713,90 @@ export class CpuPipeline {
 
   /* ---- render.wgsl -------------------------------------------------- */
   render(
-    light: StudioLight,
+    light: StudioLightInput,
     mode: 'rendered' | 'height' | 'pigment' | 'wetness' | 'normals' = 'rendered',
     exposure = 1,
   ): Uint8Array {
+    this.look = { heightScale: (light.depth ?? 1) * IMPASTO_GAIN, weave: light.weave ?? 1 };
     this.computeShade();
     const out = new Uint8Array(this.w * this.h * 3);
+    const hScale = this.look.heightScale;
+    const gloss = light.gloss ?? 1;
+    const aoK = light.ao ?? 1;
+    const shadowK = light.shadow ?? 1;
+    const ground = groundLinear(this.spec.ground ?? DEFAULT_GROUND);
     const [lx, ly, lz] = lightDirection(light, 0);
     const i0 = light.intensity * 1.7;
     const [fx, fy, fz] = lightDirection(
-      { azimuth: light.azimuth + Math.PI * 0.85, elevation: Math.PI * 0.4, intensity: 1 },
+      { azimuth: light.azimuth + Math.PI * 0.85, elevation: Math.PI * 0.4 },
       0,
     );
     const i1 = light.intensity * 0.5;
     const srgb = (c: number) =>
       c <= 0.0031308 ? c * 12.92 : 1.055 * Math.pow(Math.max(c, 0), 1 / 2.4) - 0.055;
-    const tonemap = (x: number) =>
-      clamp01((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14));
+    // Hue-preserving shoulder (render.wgsl tonemap).
+    const tonemap = (c: number[]): number[] => {
+      const knee = 0.82;
+      const m = Math.max(c[0]!, c[1]!, c[2]!);
+      if (m <= knee) return c.map((x) => Math.max(x, 0));
+      const room = 1 - knee;
+      const mapped = knee + room * (1 - Math.exp(-(m - knee) / room));
+      const excess = clamp01((m - 1) * 0.35);
+      return c.map((x) => clamp01(mix((x * mapped) / m, mapped, excess)));
+    };
+    // studio_env (render.wgsl)
+    const keyH = Math.hypot(lx, ly);
+    const kdx = keyH > 1e-3 ? lx / keyH : 0;
+    const kdy = keyH > 1e-3 ? ly / keyH : 1;
+    const el = (52 * Math.PI) / 180;
+    const wx = kdx * Math.cos(el),
+      wy = kdy * Math.cos(el),
+      wz = Math.sin(el);
+    const studioEnv = (rx: number, ry: number, rz: number, rgh: number) => {
+      const rl = Math.hypot(rx, ry, rz) || 1;
+      const cosA = (rx * wx + ry * wy + rz * wz) / rl;
+      const radius = (20 * Math.PI) / 180;
+      const soft = (8 * Math.PI) / 180 + rgh * ((55 * Math.PI) / 180);
+      const ang = Math.acos(Math.min(1, Math.max(-1, cosA)));
+      const win = 1 - smoothstep(radius - soft, radius + soft, ang);
+      const spread = (radius * radius) / ((radius + soft) * (radius + soft));
+      const room = 0.06 + 0.06 * clamp01(rz / rl);
+      return room + win * 2.4 * mix(1, spread, 0.7);
+    };
+    const wrapNl = (d: number, w: number) => Math.max((d + w) / (1 + w), 0);
+    const hash2 = (x: number, y: number) => {
+      let qx = fract(x * 123.34);
+      let qy = fract(y * 456.21);
+      const d = qx * (qx + 45.32) + qy * (qy + 45.32);
+      qx += d;
+      qy += d;
+      return fract(qx * qy);
+    };
     for (let q = 0; q < this.w * this.h; q++) {
       const P = this.paint,
         Q = this.phys,
         S = this.shade,
         U = this.substrate;
-      const cov = clamp01(P[q * 4 + 3]!);
-      const wet = clamp01(Q[q * 4]!);
+      // render.wgsl layer composite (one layer here): the film over the ground.
+      const subB = U[q * 4 + 2]!,
+        subR = U[q * 4]!;
+      const lin = ground.map((c) => c * (0.9 + 0.1 * subB) * (0.94 + 0.06 * subR));
       const hgt = this.height[q]!;
+      const cov = clamp01(P[q * 4 + 3]!);
+      const opacity =
+        1 -
+        Math.exp((-hgt * Math.max(Q[q * 4 + 3]!, 0.2)) / Math.max(this.params.scatterLen, 1e-3));
+      const alb = [0, 1, 2].map((ch) => {
+        const filt = Math.min(1, Math.max(0, P[q * 4 + ch]! / GROUND_REF[ch]!));
+        const film = mix(lin[ch]! * filt, P[q * 4 + ch]!, opacity);
+        return mix(lin[ch]!, film, cov);
+      });
+      const wet = cov * clamp01(Q[q * 4]!);
+      const finish = mix(0.4, Q[q * 4 + 2]!, cov);
       const nx = S[q * 4]!,
         ny = S[q * 4 + 1]!;
       const nz = Math.sqrt(Math.max(0, 1 - nx * nx - ny * ny));
-      const ao = S[q * 4 + 2]!;
+      const ao = clamp01(1 - (1 - S[q * 4 + 2]!) * aoK);
       let r = 0,
         g = 0,
         b = 0;
@@ -669,9 +805,9 @@ export class CpuPipeline {
         const tick = (fract(hgt / 25) > 0.92 ? 1 : 0) * 0.12;
         r = g = b = srgb(t * 0.9 + 0.05 - tick);
       } else if (mode === 'pigment') {
-        r = srgb(mix(0.8, P[q * 4]!, cov));
-        g = srgb(mix(0.74, P[q * 4 + 1]!, cov));
-        b = srgb(mix(0.63, P[q * 4 + 2]!, cov));
+        r = srgb(alb[0]!);
+        g = srgb(alb[1]!);
+        b = srgb(alb[2]!);
       } else if (mode === 'wetness') {
         const x = cov > 0.001 ? wet : -1;
         if (x < 0) r = g = b = srgb(0.08);
@@ -685,17 +821,19 @@ export class CpuPipeline {
         g = ny * 0.5 + 0.5;
         b = nz * 0.5 + 0.5;
       } else {
-        const subB = U[q * 4 + 2]!,
-          subR = U[q * 4]!;
-        const lin = [0.76, 0.7, 0.59].map((c) => c * (0.8 + 0.2 * subB) * (0.9 + 0.1 * subR));
-        const alb = [
-          mix(lin[0]!, P[q * 4]!, cov),
-          mix(lin[1]!, P[q * 4 + 1]!, cov),
-          mix(lin[2]!, P[q * 4 + 2]!, cov),
-        ];
-        const roughPaint = mix(Math.min(1, Math.max(0.03, Q[q * 4 + 2]!)), 0.07, wet);
-        const rough = mix(0.85, roughPaint, cov);
-        const f0 = mix(0.02, mix(0.035, 0.055, wet), cov);
+        const grain =
+          hash2(Math.floor((q % this.w) * 2 + 1), Math.floor(Math.floor(q / this.w) * 2 + 1)) - 0.5;
+        const roughPaint =
+          Math.min(1, Math.max(0.03, finish)) *
+          mix(1, 0.6, wet) *
+          (1 + 0.35 * grain) *
+          (1.3 - 0.3 * gloss);
+        const rough = Math.min(1, Math.max(0.05, mix(0.85, roughPaint, cov)));
+        const specK = gloss * cov + (1 - cov);
+        const f0 = mix(0.02, mix(0.03, 0.045, wet), cov);
+        const wrapK = 0.2 * cov;
+        const flatIrr = i0 * wrapNl(lz, wrapK) + i1 * wrapNl(fz, wrapK) + 0.33;
+        const norm = i0 / 1.7 / Math.max(flatIrr, 1e-3);
         const spec = (lx: number, ly: number, lz: number, rgh: number) => {
           const nl = Math.max(nx * lx + ny * ly + nz * lz, 0);
           const nv = Math.max(nz, 1e-4);
@@ -729,24 +867,38 @@ export class CpuPipeline {
               const dist = i * 1.5;
               const sx = Math.min(this.w - 1, Math.max(0, Math.floor(px + 0.5 + dx * dist)));
               const sy = Math.min(this.h - 1, Math.max(0, Math.floor(py + 0.5 + dy * dist)));
-              const rise = (this.height[sy * this.w + sx]! - hgt) / (dist * this.pxPitch);
+              const rise =
+                ((this.height[sy * this.w + sx]! - hgt) * hScale) / (dist * this.pxPitch);
               occ = Math.max(occ, rise - tanEl);
             }
-            shadow = 1 - clamp01(Math.min(0.85, occ * 2.5));
+            shadow = 1 - Math.max(0, Math.min(occ * 1.4 * shadowK, 0.5 * shadowK, 0.85));
           }
         }
         const i0s = i0 * shadow;
         const k0 = spec(lx, ly, lz, rough);
         const k1 = spec(fx, fy, fz, Math.max(rough, 0.25));
         const amb = 0.33 * ao * (0.65 + 0.35 * nz);
+        // Environment reflection: r = reflect(-v, n) with v = +z.
+        const rx = 2 * nz * nx,
+          ry = 2 * nz * ny,
+          rz = 2 * nz * nz - 1;
+        const fres = f0 + (1 - f0) * Math.pow(1 - Math.max(nz, 1e-3), 5);
+        const specEnv = fres * studioEnv(rx, ry, rz, rough) * i0 * mix(0.35, 1, ao) * cov * gloss;
         const c = alb.map(
           (al) =>
-            (al * amb + al * k0.nl * i0s + k0.s * i0s + al * k1.nl * i1 + k1.s * i1 * 0.5) *
+            (al * amb +
+              al * wrapNl(nx * lx + ny * ly + nz * lz, wrapK) * i0s +
+              k0.s * i0s * 0.8 * specK +
+              al * wrapNl(nx * fx + ny * fy + nz * fz, wrapK) * i1 +
+              k1.s * i1 * 0.3 * specK +
+              specEnv) *
+            norm *
             exposure,
         );
-        r = srgb(tonemap(c[0]!));
-        g = srgb(tonemap(c[1]!));
-        b = srgb(tonemap(c[2]!));
+        const t = tonemap(c);
+        r = srgb(t[0]!);
+        g = srgb(t[1]!);
+        b = srgb(t[2]!);
       }
       out[q * 3] = Math.round(clamp01(r) * 255);
       out[q * 3 + 1] = Math.round(clamp01(g) * 255);

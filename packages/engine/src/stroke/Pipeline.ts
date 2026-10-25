@@ -17,18 +17,18 @@ import type {
 import { composeShader } from '../gpu/ShaderCatalog';
 import type { PigmentModel } from '../pigment/PigmentModel';
 import type { CanvasState } from '../canvas/CanvasState';
-import { SUBSTRATE_PRESETS } from '../canvas/CanvasState';
+import { SUBSTRATE_INDEX, SUBSTRATE_PRESETS } from '../canvas/CanvasState';
 import type { Rect } from '../canvas/Rect';
 import { clampRect, expandRect } from '../canvas/Rect';
 import { brushCapacity, type BrushPreset } from '../brush/presets';
-import { SPLAT_FLOATS } from '../brush/BristleModel';
+import { SPLAT_FLOATS, contactOverlap, splatBristle } from '../brush/BristleModel';
 import type { SimParams } from './SimParams';
 
-import { MAX_BRISTLES, MAX_SPLATS, MAX_SUBSTEPS_PER_BATCH } from './constants';
+import { IMPASTO_GAIN, MAX_BRISTLES, MAX_SPLATS, MAX_SUBSTEPS_PER_BATCH } from './constants';
 export { MAX_BRISTLES, MAX_SPLATS, MAX_SUBSTEPS_PER_BATCH };
 const CELL_SIZE = 16;
 const MAX_CELLS = (1024 / CELL_SIZE) * (1024 / CELL_SIZE);
-const MAX_CELL_ITEMS = MAX_SPLATS * 4;
+const MAX_CELL_ITEMS = MAX_SPLATS * 16;
 /** halo around the contact bbox: displacement (3 px) + mixing (1 px) + kernel growth */
 const SIM_HALO = 6;
 /** shade needs the Sobel ring plus the AO radius */
@@ -44,6 +44,8 @@ export interface BatchInput {
   bristleCount: number;
   /** seconds covered by this batch */
   dt: number;
+  /** substeps in this batch */
+  substeps: number;
 }
 
 export interface BatchResult {
@@ -60,12 +62,16 @@ export class Pipeline {
   private pDry!: ComputePipeline;
   private pShade!: ComputePipeline;
   private pSubstrate!: ComputePipeline;
+  private pMerge!: ComputePipeline;
+  private readonly mergeUniform: GpuBuffer;
 
   private readonly uniform: GpuBuffer;
-  private readonly uniformData = new ArrayBuffer(96);
+  private readonly uniformData = new ArrayBuffer(112);
   private readonly uI32 = new Int32Array(this.uniformData, 0, 8);
-  private readonly uF32 = new Float32Array(this.uniformData, 32, 16);
+  private readonly uF32 = new Float32Array(this.uniformData, 32, 20);
   private readonly substrateUniform: GpuBuffer;
+  /** Visual relief settings the shade pass bakes into normals and AO. */
+  look = { heightScale: IMPASTO_GAIN, weave: 1 };
 
   private readonly geom: GpuBuffer;
   private readonly order: GpuBuffer;
@@ -90,7 +96,8 @@ export class Pipeline {
   private bgDeposit!: BindGroup;
   private bgDisplace!: BindGroup;
   private bgMixwet!: BindGroup;
-  private bgDry!: BindGroup;
+  /** one per layer slot: drying runs on every wet layer, not only the active one */
+  private bgDry: BindGroup[] = [];
   private bgShade!: BindGroup;
   private boundGeneration = -1;
 
@@ -98,7 +105,8 @@ export class Pipeline {
   private brushSize = 0;
   private dryClock = 0;
   /** Document time (s) until which some paint may still be wet; drying is skipped after it. */
-  private wetUntil = 0;
+  /** document time (s) until which each layer slot may still hold wet paint */
+  private wetUntil: number[] = [];
 
   constructor(
     private readonly backend: GpuBackend,
@@ -109,12 +117,17 @@ export class Pipeline {
     const b = backend;
     this.uniform = b.createBuffer({
       label: 'frame-uniforms',
-      size: 96,
+      size: 112,
+      usage: { uniform: true, copyDst: true },
+    });
+    this.mergeUniform = b.createBuffer({
+      label: 'merge-uniforms',
+      size: 32,
       usage: { uniform: true, copyDst: true },
     });
     this.substrateUniform = b.createBuffer({
       label: 'substrate-uniforms',
-      size: 32,
+      size: 48,
       usage: { uniform: true, copyDst: true },
     });
     this.geom = b.createBuffer({
@@ -265,10 +278,27 @@ export class Pipeline {
       entry: 'main',
       bindings: [
         { binding: 0, kind: 'uniform' },
-        { binding: 1, kind: 'texture', format: 'r32float' },
-        { binding: 2, kind: 'texture', format: 'rgba16float' },
+        { binding: 1, kind: 'texture', format: 'r32float', array: true },
+        { binding: 2, kind: 'uniform' },
         { binding: 3, kind: 'texture', format: 'rgba8unorm' },
         { binding: 4, kind: 'storage-texture-write', format: 'rgba16float' },
+      ],
+    });
+    this.pMerge = b.createComputePipeline({
+      label: 'merge',
+      code: composeShader('merge'),
+      entry: 'main',
+      bindings: [
+        { binding: 0, kind: 'uniform' },
+        { binding: 1, kind: 'texture', format: 'rgba16float' },
+        { binding: 2, kind: 'texture', format: 'r32float' },
+        { binding: 3, kind: 'texture', format: 'rgba16float' },
+        { binding: 4, kind: 'texture', format: 'rgba16float' },
+        { binding: 5, kind: 'texture', format: 'r32float' },
+        { binding: 6, kind: 'texture', format: 'rgba16float' },
+        { binding: 7, kind: 'storage-texture-write', format: 'rgba16float' },
+        { binding: 8, kind: 'storage-texture-write', format: 'r32float' },
+        { binding: 9, kind: 'storage-texture-write', format: 'rgba16float' },
       ],
     });
     this.pSubstrate = b.createComputePipeline({
@@ -286,11 +316,12 @@ export class Pipeline {
     if (this.boundGeneration === this.canvas.generation) return;
     const b = this.backend;
     const c = this.canvas;
+    const a = c.activeSlot;
     this.bgBristle = b.createBindGroup('bg-bristle', this.pBristle, [
       { binding: 0, buffer: this.uniform },
-      { binding: 1, texture: c.paint },
-      { binding: 2, texture: c.height_ },
-      { binding: 3, texture: c.phys },
+      { binding: 1, texture: c.paint, layer: a },
+      { binding: 2, texture: c.height_, layer: a },
+      { binding: 3, texture: c.phys, layer: a },
       { binding: 4, buffer: this.geom },
       { binding: 5, buffer: this.order },
       { binding: 6, buffer: this.ranges },
@@ -304,9 +335,9 @@ export class Pipeline {
       { binding: 2, texture: c.winHeight },
       { binding: 3, texture: c.winPhys },
       { binding: 4, texture: c.substrate },
-      { binding: 5, texture: c.paint },
-      { binding: 6, texture: c.height_ },
-      { binding: 7, texture: c.phys },
+      { binding: 5, texture: c.paint, layer: a },
+      { binding: 6, texture: c.height_, layer: a },
+      { binding: 7, texture: c.phys, layer: a },
       { binding: 8, buffer: this.geom },
       { binding: 9, buffer: this.sout },
       { binding: 10, buffer: this.cellStart },
@@ -318,9 +349,9 @@ export class Pipeline {
       { binding: 1, texture: c.winPaint },
       { binding: 2, texture: c.winHeight },
       { binding: 3, texture: c.winPhys },
-      { binding: 4, texture: c.paint },
-      { binding: 5, texture: c.height_ },
-      { binding: 6, texture: c.phys },
+      { binding: 4, texture: c.paint, layer: a },
+      { binding: 5, texture: c.height_, layer: a },
+      { binding: 6, texture: c.phys, layer: a },
       { binding: 7, buffer: this.geom },
       { binding: 8, buffer: this.cellStart },
       { binding: 9, buffer: this.cellCount },
@@ -331,20 +362,22 @@ export class Pipeline {
       { binding: 1, texture: c.winPaint },
       { binding: 2, texture: c.winHeight },
       { binding: 3, texture: c.winPhys },
-      { binding: 4, texture: c.paint },
-      { binding: 5, texture: c.height_ },
-      { binding: 6, texture: c.phys },
+      { binding: 4, texture: c.paint, layer: a },
+      { binding: 5, texture: c.height_, layer: a },
+      { binding: 6, texture: c.phys, layer: a },
     ]);
-    this.bgDry = b.createBindGroup('bg-dry', this.pDry, [
-      { binding: 0, buffer: this.uniform },
-      { binding: 1, texture: c.winHeight },
-      { binding: 2, texture: c.winPhys },
-      { binding: 3, texture: c.phys },
-    ]);
+    this.bgDry = Array.from({ length: c.capacity }, (_, slot) =>
+      b.createBindGroup(`bg-dry-${slot}`, this.pDry, [
+        { binding: 0, buffer: this.uniform },
+        { binding: 1, texture: c.winHeight },
+        { binding: 2, texture: c.winPhys },
+        { binding: 3, texture: c.phys, layer: slot },
+      ]),
+    );
     this.bgShade = b.createBindGroup('bg-shade', this.pShade, [
       { binding: 0, buffer: this.uniform },
-      { binding: 1, texture: c.height_ },
-      { binding: 2, texture: c.paint },
+      { binding: 1, texture: c.height_, array: true },
+      { binding: 2, buffer: c.stackUniform },
       { binding: 3, texture: c.substrate },
       { binding: 4, texture: c.shade },
     ]);
@@ -352,7 +385,14 @@ export class Pipeline {
   }
 
   /** Write the frame uniform block. Must be followed by a submit before the next write. */
-  private writeUniforms(rect: Rect, cellsPerRow: number, dt: number, docTime: number): void {
+  private writeUniforms(
+    rect: Rect,
+    cellsPerRow: number,
+    dt: number,
+    docTime: number,
+    overlap = 1,
+    substeps = 1,
+  ): void {
     const c = this.canvas;
     const p = this.params;
     const brush = this.brush;
@@ -362,7 +402,7 @@ export class Pipeline {
       c.spec.pxPitchUm,
       dt,
       docTime,
-      0,
+      overlap,
       brush?.depositRate ?? 0,
       brush?.pickupRate ?? 0,
       brush ? brushCapacity(brush, this.brushSize) : 0,
@@ -375,6 +415,10 @@ export class Pipeline {
       p.leveling,
       preset.reliefUm,
       p.scatterLen,
+      this.look.heightScale,
+      this.look.weave,
+      substeps,
+      brush?.finish ?? 0.4,
     ]);
     this.backend.writeBuffer(this.uniform, 0, new Uint8Array(this.uniformData));
   }
@@ -383,16 +427,17 @@ export class Pipeline {
   generateSubstrate(): void {
     const c = this.canvas;
     const preset = SUBSTRATE_PRESETS[c.spec.substratePreset];
-    const presetIndex = ['linen-fine', 'linen-medium', 'cotton-coarse', 'panel-smooth'].indexOf(
-      c.spec.substratePreset,
-    );
-    const data = new ArrayBuffer(32);
-    new Int32Array(data, 0, 4).set([c.width, c.height, presetIndex, 0]);
-    new Float32Array(data, 16, 4).set([
+    const data = new ArrayBuffer(48);
+    new Int32Array(data, 0, 4).set([c.width, c.height, SUBSTRATE_INDEX[c.spec.substratePreset], 0]);
+    new Float32Array(data, 16, 8).set([
       (c.spec.substrateSeed % 1000) / 7.0,
       preset.periodPx,
       preset.gesso,
       preset.absorb,
+      c.spec.imperfections ?? 0,
+      0,
+      0,
+      0,
     ]);
     this.backend.writeBuffer(this.substrateUniform, 0, new Uint8Array(data));
     const bg = this.backend.createBindGroup('bg-substrate', this.pSubstrate, [
@@ -466,7 +511,7 @@ export class Pipeline {
     // ---- bristle-major order (preserves substep order within a bristle)
     const nb = Math.min(input.bristleCount, MAX_BRISTLES);
     this.perBristle.fill(0, 0, nb);
-    for (let i = 0; i < count; i++) this.perBristle[g[i * SPLAT_FLOATS + 6]!]!++;
+    for (let i = 0; i < count; i++) this.perBristle[splatBristle(g[i * SPLAT_FLOATS + 6]!)]!++;
     let acc = 0;
     for (let b = 0; b < nb; b++) {
       this.rangesCpu[b * 2] = acc;
@@ -475,7 +520,7 @@ export class Pipeline {
       this.perBristle[b] = this.rangesCpu[b * 2]!;
     }
     for (let i = 0; i < count; i++) {
-      const b = g[i * SPLAT_FLOATS + 6]!;
+      const b = splatBristle(g[i * SPLAT_FLOATS + 6]!);
       this.orderCpu[this.perBristle[b]!++] = i;
     }
 
@@ -526,7 +571,7 @@ export class Pipeline {
     be.writeBuffer(this.cellStart, 0, this.cellStartCpu.subarray(0, nCells));
     be.writeBuffer(this.cellCount, 0, this.cellCountCpu.subarray(0, nCells));
     be.writeBuffer(this.cellItems, 0, this.cellItemsCpu.subarray(0, Math.max(total, 1)));
-    this.writeUniforms(rect, cols, input.dt, docTime);
+    this.writeUniforms(rect, cols, input.dt, docTime, contactOverlap(g, count), input.substeps);
 
     // ---- passes
     const rec = be.beginCommands('sim-batch', wantTiming);
@@ -545,7 +590,7 @@ export class Pipeline {
       rec.compute(this.pMixwet, this.bgMixwet, wx, wy, 1, 'mixwet');
     }
     const timings = rec.submit();
-    this.wetUntil = docTime + this.params.wetTau * 40;
+    this.wetUntil[c.activeSlot] = docTime + this.params.wetTau * 40;
     // Shade in a second submit: its uniform rect differs.
     const shadeRect = clampRect(expandRect(rect, SHADE_HALO), c.width, c.height);
     const shadeTimings = this.shade(shadeRect, wantTiming);
@@ -561,7 +606,10 @@ export class Pipeline {
   /** Advance drying by `dt` seconds of document time; runs at most every 0.4 s. Returns true when it ran. */
   tickDrying(dt: number, docTime: number): boolean {
     if (!this.params.passes.drying) return false;
-    if (docTime > this.wetUntil) {
+    // Compare against the start of the interval: one long jump of document
+    // time ("let it dry") must still dry the paint it jumps over.
+    const wet = this.wetUntil.flatMap((until, slot) => (docTime - dt > until ? [] : [slot]));
+    if (wet.length === 0) {
       this.dryClock = 0;
       return false;
     }
@@ -572,28 +620,69 @@ export class Pipeline {
     this.ensureBindGroups();
     const c = this.canvas;
     const win = c.windowSize;
-    for (let y = 0; y < c.height; y += win) {
-      for (let x = 0; x < c.width; x += win) {
-        const rect = clampRect({ x, y, w: win, h: win }, c.width, c.height);
-        this.writeUniforms(rect, 1, elapsed, 0);
-        const rec = this.backend.beginCommands('dry');
-        c.snapshot(rec, rect, { height: true, phys: true });
-        rec.compute(this.pDry, this.bgDry, Math.ceil(rect.w / 8), Math.ceil(rect.h / 8), 1, 'dry');
-        void rec.submit();
+    for (const slot of wet) {
+      if (slot >= c.capacity) continue;
+      for (let y = 0; y < c.height; y += win) {
+        for (let x = 0; x < c.width; x += win) {
+          const rect = clampRect({ x, y, w: win, h: win }, c.width, c.height);
+          this.writeUniforms(rect, 1, elapsed, 0);
+          const rec = this.backend.beginCommands('dry');
+          c.snapshot(rec, rect, { height: true, phys: true }, slot);
+          const wx = Math.ceil(rect.w / 8);
+          rec.compute(this.pDry, this.bgDry[slot]!, wx, Math.ceil(rect.h / 8), 1, 'dry');
+          void rec.submit();
+        }
       }
     }
     return true;
   }
 
-  /** Mark the canvas as possibly wet (after loading a document with wet paint). */
-  assumeWet(docTime: number): void {
-    this.wetUntil = docTime + this.params.wetTau * 40;
+  /**
+   * Merge layer slot `top` down into slot `bottom` (merge.wgsl), window by
+   * window. `weight` is the upper layer's visibility × opacity.
+   */
+  mergeLayers(top: number, bottom: number, weight: number): void {
+    const c = this.canvas;
+    const bg = this.backend.createBindGroup('bg-merge', this.pMerge, [
+      { binding: 0, buffer: this.mergeUniform },
+      { binding: 1, texture: c.paint, layer: top },
+      { binding: 2, texture: c.height_, layer: top },
+      { binding: 3, texture: c.phys, layer: top },
+      { binding: 4, texture: c.winPaint },
+      { binding: 5, texture: c.winHeight },
+      { binding: 6, texture: c.winPhys },
+      { binding: 7, texture: c.paint, layer: bottom },
+      { binding: 8, texture: c.height_, layer: bottom },
+      { binding: 9, texture: c.phys, layer: bottom },
+    ]);
+    const data = new ArrayBuffer(32);
+    const win = c.windowSize;
+    for (let y = 0; y < c.height; y += win) {
+      for (let x = 0; x < c.width; x += win) {
+        const rect = clampRect({ x, y, w: win, h: win }, c.width, c.height);
+        new Int32Array(data, 0, 4).set([rect.x, rect.y, rect.w, rect.h]);
+        new Float32Array(data, 16, 4).set([weight, this.params.scatterLen, 0, 0]);
+        this.backend.writeBuffer(this.mergeUniform, 0, new Uint8Array(data));
+        const rec = this.backend.beginCommands('merge');
+        c.snapshot(rec, rect, undefined, bottom);
+        rec.compute(this.pMerge, bg, Math.ceil(rect.w / 8), Math.ceil(rect.h / 8), 1, 'merge');
+        void rec.submit();
+      }
+    }
+  }
+
+  /** Mark layers as possibly wet (after loading a document, undo, or a merge). */
+  assumeWet(docTime: number, slots?: readonly number[]): void {
+    const until = docTime + this.params.wetTau * 40;
+    for (const s of slots ?? Array.from({ length: this.canvas.capacity }, (_, i) => i))
+      this.wetUntil[s] = until;
   }
 
   destroy(): void {
     for (const b of [
       this.uniform,
       this.substrateUniform,
+      this.mergeUniform,
       this.geom,
       this.order,
       this.ranges,

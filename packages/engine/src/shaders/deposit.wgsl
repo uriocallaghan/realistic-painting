@@ -20,7 +20,9 @@
 @group(0) @binding(12) var<storage, read> cellItems: array<u32>;
 
 // Linear reflectance of the primed linen ground (matches render.wgsl).
-const GROUND: vec3f = vec3f(0.76, 0.70, 0.59);
+const GROUND: vec3f = vec3f(0.82, 0.78, 0.70);
+// Physical ceiling on the film (µm), mirrors MAX_FILM_UM in BristleModel.ts.
+const MAX_FILM_UM: f32 = 3000.0;
 
 @compute @workgroup_size(8, 8, 1)
 fn main(@builtin(global_invocation_id) gid: vec3u) {
@@ -82,7 +84,8 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     // bars with rigid, identical hairs).
     let band = (0.15 + 0.08 * max(r - 1.0, 0.0)) * (1.0 + 2.0 * burial);
     let gate = smoothstep(thr - band, thr + band, surfaceTop);
-    let dep = o0.w * w * gate;
+    // The film never grows past the physical ceiling; the excess stays on the brush.
+    let dep = min(o0.w * w * gate, max(0.0, MAX_FILM_UM - h));
     if (dep > 0.0) {
       let hOld = h;
       let wetOld = phys.x;
@@ -107,13 +110,13 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
       let cov = 1.0 - (1.0 - paint.a) * exp(-dep / kCov);
       paint = vec4f(layered, cov);
       h = hOld + dep;
-      var wetNew = (wetOld * hOld + o1.y * dep) / max(h, 1e-4);
+      var wetNew = clamp((wetOld * hOld + o1.y * dep) / max(h, 1e-4), 0.0, 1.0);
       // The gesso drinks medium from the first thin layer.
       if (hOld < 4.0) {
         wetNew = wetNew * (1.0 - sub.g * 0.35);
       }
       let hidingNew = (filmHiding * hOld + o1.z * dep) / max(h, 1e-4);
-      phys = vec4f(wetNew, mix(0.92, 0.28, wetNew), mix(phys.z, 0.4, dep / max(h, 1e-4)), hidingNew);
+      phys = vec4f(wetNew, mix(0.92, 0.28, wetNew), mix(phys.z, U.params4.w, dep / max(h, 1e-4)), hidingNew);
     }
 
     // Groove: the tip presses into wet paint and pushes it to the rim.
@@ -124,6 +127,8 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
   }
 
   if (!touched) { return; }
+  // Guards: a non-finite value must never enter the persistent surface.
+  if (!(h == h) || !(phys.x == phys.x)) { return; }
   textureStore(paintW, p, paint);
   textureStore(heightW, p, vec4f(h, 0.0, 0.0, 0.0));
   textureStore(physW, p, phys);
