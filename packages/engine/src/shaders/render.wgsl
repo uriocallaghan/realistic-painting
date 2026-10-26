@@ -41,9 +41,9 @@ const GROUND_REF: vec3f = vec3f(0.82, 0.78, 0.70);
 // Share of the key light that ambient occlusion also hides (it is a soft box).
 const KEY_AO: f32 = 0.5;
 // How much of the occlusion survives inside the paint film.
-const AO_IN_PAINT: f32 = 0.35;
+const AO_IN_PAINT: f32 = 0.6;
 // Micro-tooth of the film (pigment grains): roughness variation per half pixel.
-const GRAIN: f32 = 0.12;
+const GRAIN: f32 = 0.35;
 
 struct VSOut {
   @builtin(position) pos: vec4f,
@@ -149,7 +149,7 @@ fn studio_env(r: vec3f, rough: f32, keyDir: vec2f) -> f32 {
   // Energy spreads as the lobe widens.
   let spread = (radius * radius) / ((radius + soft) * (radius + soft));
   let room = 0.06 + 0.06 * clamp(r.z, 0.0, 1.0);
-  return room + window * 2.4 * mix(1.0, spread, 0.7);
+  return room + window * 1.5 * mix(1.0, spread, 0.7);
 }
 
 fn heat(t: f32) -> vec3f {
@@ -247,21 +247,23 @@ fn fs_main(in: VSOut) -> @location(0) vec4f {
   }
 
   // --- Physically based studio shading ---
-  // Oil is satin, not lacquer: even fresh paint is fairly rough, and the film
-  // has a micro-tooth (pigment grains, brush hairs) that breaks highlights up.
-  let grain = hash2(floor(c * 2.0)) - 0.5;
+  // Oil is satin, not lacquer: even fresh paint is fairly rough (a smooth,
+  // even sheen is what reads as plastic), and the film has a micro-tooth
+  // (pigment grains, brush hairs) that breaks highlights up pixel by pixel.
+  let grain = hash2(floor(c)) - 0.5;
   // Gloss: 0 matte (lean paint, no oil on top), 1 satin oil, 2 varnished.
   let gloss = U.surface.y;
   // The tool sets the finish (phys.z); fresh oil is smoother than the dried film.
-  let roughPaint = clamp(finish, 0.03, 1.0) * mix(1.0, 0.6, wet) * (1.0 + GRAIN * grain)
+  let roughPaint = clamp(finish, 0.22, 1.0) * mix(1.0, 0.85, wet) * (1.0 + GRAIN * grain)
     * (1.3 - 0.3 * gloss);
   let rough = clamp(mix(mix(0.85, roughPaint, cov), 0.08, puddle), 0.05, 1.0);
   let specK = mix(gloss * cov + (1.0 - cov), 1.2, puddle);
   let f0 = vec3f(mix(mix(0.02, mix(0.03, 0.045, wet), cov), 0.02, puddle));
   let v = vec3f(0.0, 0.0, 1.0);
-  // Light scatters inside a thick body of paint and wraps round its shoulders:
-  // impasto reads as a soft, lit mass, not a hard plastic shell.
-  let wrapK = cov * (0.2 + 0.2 * smoothstep(40.0, 250.0, h));
+  // A little light scatters inside the film and softens the terminator. Only
+  // a little: oil paint is loaded with pigment, and a strong wrap makes every
+  // stroke glow from within like wax or gel.
+  let wrapK = cov * 0.06;
 
   let l0 = U.light0.xyz;
   let i0 = U.light0.w * key_shadow(c, h, l0, U.canvas.z);

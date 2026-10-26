@@ -381,6 +381,29 @@ moviment, el ventre del pinzell la pressiona en una làmina i els pèls només l
 - Un pinzell que comença sobre un toc humit d'un altre color hi deixa una taca fosca on es posa (pinzell brut
   concentrat on s'amunteguen els pèls).
 
+### Segona passada: menys plàstic, menys densitat
+
+Encara semblava pintura de plàstic. Les causes:
+
+- **Llum dins la pasta** (_wrap_ fins a 0,4). Feia que cada pinzellada brillés per dins, com la cera o el gel. Ara és
+  0,06.
+- **Brillantor llisa i ampla.** El vernís fresc baixava fins a una rugositat de 0,03, l'espàtula era de 0,12 i la
+  finestra de l'estudi feia una taca de 2,4. Ara la rugositat mínima de la pintura és 0,22 i l'espàtula és 0,3.
+  La pintura humida només es fa un 15 % més llisa (abans un 40 %), la finestra és 1,5 i el gra trenca el reflex a
+  cada píxel (35 %).
+- **Cos massa marcat.** Les normals a 3 i 6 px arrodonien cada toc com un coixí. Ara el cos pesa 0,45 i les estries
+  dels pèls 1,0. El pas de pasta allisa menys al llarg del moviment (0,5 en lloc de 0,8).
+- **Massa densitat.** El relleu visual baixa de ×3,5 a ×2,6. Vam provar d'allargar la llargada d'escampament de
+  18 a 32 µm perquè les parts primes deixessin veure el fons. Però la tinta xinesa té els tons calibrats amb aquest
+  mateix valor, així que es queda a 18.
+- **La taca fosca on es posa el pinzell no era de color: era llum.** Els pèls s'amunteguen on aterren i aixecaven un
+  pic de 780 µm, amb la pasta del voltant a 300 µm. Aquest pic projectava una ombra. Ara el pas de pasta té un
+  llindar de fluència: la pasta que s'enlaira més de 45 µm per sobre de l'anell de 7 px del voltant s'esfondra un
+  70 % per lot. Queda un petit llavi, com en un toc real.
+
+L'espàtula encara fa la safata amb barres, que ve del model de la fulla. Allargar el filtre de pasta per a l'espàtula
+(±12 px) no ho resol.
+
 ## Ronda 7 — els set sistemes, i la tinta xinesa de debò
 
 Data: 2026-10-26. La col·lecció «Ink» era de plomes i retoladors; havia de ser **tinta xinesa** (水墨). Una

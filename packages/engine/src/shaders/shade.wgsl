@@ -17,11 +17,12 @@ const AO_STEPS: i32 = 7;
 const AO_RADIUS: f32 = 22.0;
 const AO_GAIN: f32 = 1.5;
 // Two scales of relief in the normal; mirrored in CpuPipeline.computeShade.
-// The body of the paint (a stroke's shoulders, the wall where a knife
-// stopped, the dome of a dab) is what reads under a studio lamp; the
-// grooves of single hairs only texture it.
-const FINE_GAIN: f32 = 0.75;
-const BODY_GAIN: f32 = 1.0;
+// The hair grooves carry most of it: under a studio lamp a stroke reads by
+// its combing and crisp ridges. The body (a stroke's shoulders, the dome of
+// a dab) only shades it gently; a strong body term turns every stroke into
+// a rounded, pillowy extrusion.
+const FINE_GAIN: f32 = 1.0;
+const BODY_GAIN: f32 = 0.45;
 
 // Paint stacked on this pixel, µm: every visible layer, faded layers count less.
 fn stack_height(q: vec2i) -> f32 {

@@ -303,7 +303,7 @@ export const SABLE_FLAT: BrushPreset = {
 
 export const PALETTE_KNIFE: BrushPreset = {
   ...HOG_BASE,
-  finish: 0.12,
+  finish: 0.3,
   press: 0.9,
   id: 'palette-knife',
   name: 'Palette Knife',

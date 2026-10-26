@@ -48,9 +48,12 @@ const LEVEL_UNDER_BRUSH = 0.55;
 // deposit.wgsl crumbs of dry sticks and relief-riding gate.
 const CRUMB_FILM_UM: [number, number] = [12, 80];
 const RELIEF_REF_UM = 90;
-// paste.wgsl SHEAR, REACH
-const PASTE_SHEAR = 0.8;
+// paste.wgsl SHEAR, REACH, YIELD_UM, SLUMP, YIELD_RING
+const PASTE_SHEAR = 0.5;
 const PASTE_REACH = 4;
+const PASTE_YIELD_UM = 45;
+const PASTE_SLUMP = 0.7;
+const PASTE_YIELD_RING = 7;
 // deposit.wgsl PASTE_SPREAD
 const PASTE_SPREAD = 1.6;
 const fract = (x: number) => x - Math.floor(x);
@@ -859,7 +862,14 @@ export class CpuPipeline {
         const contact = clamp01(ws) * mob;
         const press = (preset.press ?? 0) * contact;
         const shear = still ? press : PASTE_SHEAR * contact;
-        const top = mix(mix(hq, along, shear), across, press * (1 - shear * 0.5));
+        let top = mix(mix(hq, along, shear), across, press * (1 - shear * 0.5));
+        let around = 0;
+        for (let k = 0; k < 8; k++) {
+          const a = (k * Math.PI * 2) / 8;
+          around += sH[at(px + roundEven(Math.cos(a) * PASTE_YIELD_RING), py + roundEven(Math.sin(a) * PASTE_YIELD_RING))]!;
+        }
+        const excess = top - around * 0.125 - PASTE_YIELD_UM;
+        if (excess > 0) top -= excess * PASTE_SLUMP * contact;
         const hDry = hq * (1 - sQ[q * 4]!);
         const hn = Math.max(top, hDry);
         const wet = clamp01((hn - hDry) / Math.max(hn, 1e-4));
@@ -1111,8 +1121,8 @@ export class CpuPipeline {
         const b3y = (H(0, 3) - H(0, -3)) / (6 * pitch);
         const b6x = (H(6, 0) - H(-6, 0)) / (12 * pitch);
         const b6y = (H(0, 6) - H(0, -6)) / (12 * pitch);
-        const dx = mix(sdx, (h21 - h01) / (2 * pitch), 0.4) * 0.75 + (0.6 * b3x + 0.4 * b6x) * 1.0;
-        const dy = mix(sdy, (h12 - h10) / (2 * pitch), 0.4) * 0.75 + (0.6 * b3y + 0.4 * b6y) * 1.0;
+        const dx = mix(sdx, (h21 - h01) / (2 * pitch), 0.4) * 1.0 + (0.6 * b3x + 0.4 * b6x) * 0.45;
+        const dy = mix(sdy, (h12 - h10) / (2 * pitch), 0.4) * 1.0 + (0.6 * b3y + 0.4 * b6y) * 0.45;
         const len = Math.hypot(dx, dy, 1);
         let occ = 0;
         for (let d = 0; d < 8; d++) {
@@ -1188,7 +1198,7 @@ export class CpuPipeline {
       const win = 1 - smoothstep(radius - soft, radius + soft, ang);
       const spread = (radius * radius) / ((radius + soft) * (radius + soft));
       const room = 0.06 + 0.06 * clamp01(rz / rl);
-      return room + win * 2.4 * mix(1, spread, 0.7);
+      return room + win * 1.5 * mix(1, spread, 0.7);
     };
     const wrapNl = (d: number, w: number) => Math.max((d + w) / (1 + w), 0);
     const hash2 = (x: number, y: number) => {
@@ -1224,7 +1234,7 @@ export class CpuPipeline {
         ny = S[q * 4 + 1]!;
       const nz = Math.sqrt(Math.max(0, 1 - nx * nx - ny * ny));
       const aoRaw = clamp01(1 - (1 - S[q * 4 + 2]!) * aoK);
-      const ao = mix(aoRaw, 1 - (1 - aoRaw) * 0.35, cov);
+      const ao = mix(aoRaw, 1 - (1 - aoRaw) * 0.6, cov);
       let r = 0,
         g = 0,
         b = 0;
@@ -1250,16 +1260,16 @@ export class CpuPipeline {
         b = nz * 0.5 + 0.5;
       } else {
         const grain =
-          hash2(Math.floor((q % this.w) * 2 + 1), Math.floor(Math.floor(q / this.w) * 2 + 1)) - 0.5;
+          hash2(q % this.w, Math.floor(q / this.w)) - 0.5;
         const roughPaint =
-          Math.min(1, Math.max(0.03, finish)) *
-          mix(1, 0.6, wet) *
-          (1 + 0.12 * grain) *
+          Math.min(1, Math.max(0.22, finish)) *
+          mix(1, 0.85, wet) *
+          (1 + 0.35 * grain) *
           (1.3 - 0.3 * gloss);
         const rough = Math.min(1, Math.max(0.05, mix(0.85, roughPaint, cov)));
         const specK = gloss * cov + (1 - cov);
         const f0 = mix(0.02, mix(0.03, 0.045, wet), cov);
-        const wrapK = cov * (0.2 + 0.2 * smoothstep(40, 250, hgt));
+        const wrapK = cov * 0.06;
         const flatIrr = i0 * wrapNl(lz, wrapK) + i1 * wrapNl(fz, wrapK) + 0.33;
         const norm = i0 / 1.7 / Math.max(flatIrr, 1e-3);
         const spec = (lx: number, ly: number, lz: number, rgh: number) => {

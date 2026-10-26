@@ -20,9 +20,15 @@
 @group(0) @binding(7) var<storage, read> cellItems: array<u32>;
 
 // Share of the relief drawn out along the stroke per batch, at full contact.
-const SHEAR: f32 = 0.8;
+const SHEAR: f32 = 0.5;
 // Half-length of the shear filter, px (Gaussian, sigma = REACH / 2).
 const REACH: i32 = 4;
+// Yield of the paste, µm: the most a pile can stand above the film around it
+// under the brush. Beyond it the paste slumps (Bingham yield), so the hairs
+// bunching where the brush lands leave a soft lip, not a spike.
+const YIELD_UM: f32 = 45.0;
+const SLUMP: f32 = 0.7;
+const YIELD_RING: f32 = 7.0;
 
 fn plastic(wet: f32) -> f32 {
   return clamp(wet * 2.5, 0.0, 1.0);
@@ -45,6 +51,17 @@ fn line_mean(lp: vec2i, dir: vec2f, h: f32) -> f32 {
   }
   if (wsum < 1e-4) { return h; }
   return sum / wsum;
+}
+
+// Mean height of the surface on a ring YIELD_RING px out (8 taps).
+fn ring_mean(lp: vec2i) -> f32 {
+  var sum = 0.0;
+  for (var k = 0; k < 8; k = k + 1) {
+    let a = f32(k) * (TAU / 8.0);
+    let q = clamp(lp + vec2i(round(vec2f(cos(a), sin(a)) * YIELD_RING)), vec2i(0), U.rect.zw - 1);
+    sum = sum + textureLoad(heightR, q, 0).r;
+  }
+  return sum * 0.125;
 }
 
 @compute @workgroup_size(8, 8, 1)
@@ -96,7 +113,10 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
   // How hard this tool presses the paste flat across the stroke (BrushPreset.press).
   let press = U.params6.y * contact;
   let shear = select(SHEAR * contact, press, still);
-  let top = mix(mix(h, along, shear), across, press * (1.0 - shear * 0.5));
+  var top = mix(mix(h, along, shear), across, press * (1.0 - shear * 0.5));
+  let around = ring_mean(lp);
+  let excess = top - around - YIELD_UM;
+  if (excess > 0.0) { top = top - excess * SLUMP * contact; }
   // Only the wet part of the film moves: the surface never sinks below the
   // set paint under it, and the wet share follows what is left.
   let hDry = h * (1.0 - phys.x);
