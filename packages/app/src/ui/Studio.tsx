@@ -48,7 +48,7 @@ const PENCIL_KEY = 'linseed.pencilSeen';
 const FINGER_KEY = 'linseed.fingerPaints';
 const DPR_CAP = 2;
 const HINT_KEY = 'linseed.gestureHint.v1';
-/** Panels are bottom sheets (and the layers drawer a sheet) at phone widths. */
+/** Panels are bottom sheets at phone widths. */
 const isPhone = () => matchMedia('(max-width: 720px)').matches;
 
 function loadBrush(): BrushState {

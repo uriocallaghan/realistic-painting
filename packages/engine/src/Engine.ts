@@ -1135,6 +1135,78 @@ export class Engine {
     return sum;
   }
 
+  /**
+   * A small picture of one layer's paint for the layers panel: sRGB bytes,
+   * alpha = coverage, at most `maxSide` px on the long side. Only the tiles
+   * the layer has been painted on are read back.
+   */
+  async layerThumbnail(
+    id: string,
+    maxSide = 96,
+  ): Promise<{ width: number; height: number; data: Uint8ClampedArray } | null> {
+    const slot = this.slotOf.get(id);
+    if (slot === undefined) return null;
+    const c = this.canvasState;
+    const scale = Math.min(1, maxSide / Math.max(c.width, c.height));
+    const width = Math.max(1, Math.round(c.width * scale));
+    const height = Math.max(1, Math.round(c.height * scale));
+    const data = new Uint8ClampedArray(width * height * 4);
+    const tiles = [...(this.painted.get(slot) ?? [])];
+    if (!tiles.length) return { width, height, data };
+
+    const ROW = 64 * 8;
+    const acc = new Float32Array(width * height * 4);
+    const n = new Uint32Array(width * height);
+    const half = f16Table();
+    const step = Math.max(1, Math.floor(1 / scale / 2));
+    for (let i = 0; i < tiles.length; i += 128) {
+      const part = tiles.slice(i, i + 128);
+      const staging = this.backend.createBuffer({
+        label: 'thumb-readback',
+        size: part.length * 64 * ROW,
+        usage: { mapRead: true, copyDst: true },
+      });
+      const rec = this.backend.beginCommands('thumb-readback');
+      part.forEach((tile, k) => {
+        const r = c.tileRect(tile);
+        rec.copyTextureToBuffer(c.paint, r.x, r.y, r.w, r.h, staging, k * 64 * ROW, ROW, slot);
+      });
+      await rec.submit();
+      const buf = await this.backend.readBuffer(staging, part.length * 64 * ROW);
+      staging.destroy();
+      if (this.destroyed) return null;
+      const u16 = new Uint16Array(buf);
+      part.forEach((tile, k) => {
+        const r = c.tileRect(tile);
+        const base = k * 64 * 256;
+        for (let y = 0; y < r.h; y += step) {
+          const ty = Math.min(height - 1, Math.floor((r.y + y) * scale));
+          for (let x = 0; x < r.w; x += step) {
+            const o = base + y * 256 + x * 4;
+            const a = half[u16[o + 3]!]!;
+            const t = ty * width + Math.min(width - 1, Math.floor((r.x + x) * scale));
+            acc[t * 4] = acc[t * 4]! + half[u16[o]!]! * a;
+            acc[t * 4 + 1] = acc[t * 4 + 1]! + half[u16[o + 1]!]! * a;
+            acc[t * 4 + 2] = acc[t * 4 + 2]! + half[u16[o + 2]!]! * a;
+            acc[t * 4 + 3] = acc[t * 4 + 3]! + a;
+            n[t]!++;
+          }
+        }
+      });
+    }
+    const enc = (v: number) =>
+      255 * (v <= 0.0031308 ? 12.92 * v : 1.055 * Math.pow(Math.max(0, v), 1 / 2.4) - 0.055);
+    for (let t = 0; t < n.length; t++) {
+      const a = acc[t * 4 + 3]!;
+      if (!n[t] || a <= 0) continue;
+      data[t * 4] = enc(acc[t * 4]! / a);
+      data[t * 4 + 1] = enc(acc[t * 4 + 1]! / a);
+      data[t * 4 + 2] = enc(acc[t * 4 + 2]! / a);
+      data[t * 4 + 3] = (255 * a) / n[t]!;
+    }
+    return { width, height, data };
+  }
+
   /** Tile autosaves are serialised so an older readback can never overwrite a newer one. */
   private persistChain: Promise<void> = Promise.resolve();
 
@@ -1234,4 +1306,23 @@ export class Engine {
 
   /** Expose the clamped canvas rect helper for the UI (fit-to-screen etc.). */
   static clampRect = clampRect;
+}
+
+let f16Cache: Float32Array | null = null;
+/** Every half-float bit pattern decoded once (for fast thumbnail readbacks). */
+function f16Table(): Float32Array {
+  if (f16Cache) return f16Cache;
+  const t = new Float32Array(65536);
+  for (let u = 0; u < 65536; u++) {
+    const s = u & 0x8000 ? -1 : 1;
+    const e = (u & 0x7c00) >> 10;
+    const f = u & 0x03ff;
+    t[u] =
+      e === 0
+        ? s * Math.pow(2, -14) * (f / 1024)
+        : e === 0x1f
+          ? 0
+          : s * Math.pow(2, e - 15) * (1 + f / 1024);
+  }
+  return (f16Cache = t);
 }

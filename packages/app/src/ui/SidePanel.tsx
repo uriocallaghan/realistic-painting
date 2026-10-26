@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { Engine } from '@linseed/engine';
 import type { Layer } from '@linseed/schema';
 import { Slider } from './Slider';
@@ -65,18 +65,141 @@ const Ic = {
 
 /* ------------------------------------------------------------ layers */
 
-/** Opacity and actions of the active layer. Unmounts when another layer is picked. */
+const THUMB_PX = 120;
+
+/**
+ * Thumbnails of every layer's paint, refreshed after each change: the active
+ * layer at once (it is the one being painted), all of them when the stack
+ * itself changes.
+ */
+function useThumbnails(engine: Engine): Map<string, ImageData> {
+  const [thumbs, setThumbs] = useState(() => new Map<string, ImageData>());
+  useEffect(() => {
+    let alive = true;
+    let busy = false;
+    let again: 'active' | 'all' | null = null;
+    let timer = 0;
+    let stack = '';
+    const run = async (which: 'active' | 'all') => {
+      if (busy) {
+        again = again === 'all' || which === 'all' ? 'all' : 'active';
+        return;
+      }
+      busy = true;
+      const ids = which === 'all' ? engine.layers.map((l) => l.id) : [engine.activeLayer];
+      const got = new Map<string, ImageData>();
+      for (const id of ids) {
+        const t = await engine.layerThumbnail(id, THUMB_PX);
+        if (!alive) return;
+        if (t) got.set(id, new ImageData(new Uint8ClampedArray(t.data), t.width, t.height));
+      }
+      setThumbs((prev) => {
+        const next = new Map(prev);
+        for (const [id, d] of got) next.set(id, d);
+        for (const id of next.keys()) if (!engine.layers.some((l) => l.id === id)) next.delete(id);
+        return next;
+      });
+      busy = false;
+      const a = again;
+      again = null;
+      if (a) void run(a);
+    };
+    const onChange = () => {
+      const key = engine.layers.map((l) => l.id).join();
+      const which = key !== stack ? 'all' : 'active';
+      stack = key;
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => void run(which), which === 'all' ? 0 : 160);
+    };
+    stack = engine.layers.map((l) => l.id).join();
+    void run('all');
+    const off = engine.on('change', onChange);
+    return () => {
+      alive = false;
+      window.clearTimeout(timer);
+      off();
+    };
+  }, [engine]);
+  return thumbs;
+}
+
+/** One layer's paint on the canvas ground. */
+function Thumb({ data, ground, aspect }: { data?: ImageData; ground: string; aspect: number }) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  useLayoutEffect(() => {
+    const cv = ref.current;
+    if (!cv) return;
+    if (!data) {
+      cv.getContext('2d')?.clearRect(0, 0, cv.width, cv.height);
+      return;
+    }
+    cv.width = data.width;
+    cv.height = data.height;
+    cv.getContext('2d')?.putImageData(data, 0, 0);
+  }, [data]);
+  return (
+    <canvas
+      ref={ref}
+      className="thumb"
+      style={{ background: ground, aspectRatio: String(aspect) }}
+      aria-hidden="true"
+    />
+  );
+}
+
+/** Opacity and actions of the active layer, beside the strip. */
 function LayerTools(p: {
   engine: Engine;
   layer: Layer;
   index: number;
   count: number;
-  onRename: () => void;
+  top: number;
+  onClose: () => void;
 }) {
   const { engine, layer, index, count } = p;
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [renaming, setRenaming] = useState(false);
+  const [name, setName] = useState(layer.name);
   return (
-    <div className="layer-tools">
+    <div className="layer-pop" style={{ top: p.top }} data-testid="layer-tools">
+      <div className="pop-head">
+        {renaming ? (
+          <input
+            className="layer-name-input"
+            value={name}
+            autoFocus
+            aria-label="Layer name"
+            maxLength={40}
+            onChange={(e) => setName(e.target.value)}
+            onBlur={() => {
+              engine.updateLayer(layer.id, { name });
+              setRenaming(false);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
+              if (e.key === 'Escape') {
+                setName(layer.name);
+                setRenaming(false);
+              }
+            }}
+          />
+        ) : (
+          <button
+            className="pop-name"
+            title="Rename"
+            onClick={() => {
+              setName(layer.name);
+              setRenaming(true);
+            }}
+          >
+            <span>{layer.name}</span>
+            <Ic.pencil />
+          </button>
+        )}
+        <button className="icon-btn" aria-label="Close layer options" onClick={p.onClose}>
+          <Ic.close />
+        </button>
+      </div>
       <Slider
         label="Opacity"
         value={layer.opacity}
@@ -87,9 +210,6 @@ function LayerTools(p: {
         testId="layer-opacity"
       />
       <div className="layer-actions">
-        <button className="icon-btn" aria-label="Rename" title="Rename" onClick={p.onRename}>
-          <Ic.pencil />
-        </button>
         <button
           className="icon-btn"
           aria-label="Move up"
@@ -136,129 +256,13 @@ function LayerTools(p: {
   );
 }
 
-function LayerRow(p: {
-  engine: Engine;
-  layer: Layer;
-  index: number;
-  count: number;
-  active: boolean;
-}) {
-  const { engine, layer, index, count, active } = p;
-  const [renaming, setRenaming] = useState(false);
-  const [name, setName] = useState(layer.name);
-
-  return (
-    <li className="layer" data-active={active} data-hidden={!layer.visible}>
-      <div className="layer-row">
-        <button
-          className="icon-btn"
-          aria-label={layer.visible ? `Hide ${layer.name}` : `Show ${layer.name}`}
-          aria-pressed={!layer.visible}
-          data-testid={`layer-eye-${index}`}
-          onClick={() => engine.updateLayer(layer.id, { visible: !layer.visible })}
-        >
-          {layer.visible ? <Ic.eye /> : <Ic.eyeOff />}
-        </button>
-        {renaming ? (
-          <input
-            className="layer-name-input"
-            value={name}
-            autoFocus
-            aria-label="Layer name"
-            maxLength={40}
-            onChange={(e) => setName(e.target.value)}
-            onBlur={() => {
-              engine.updateLayer(layer.id, { name });
-              setRenaming(false);
-            }}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
-              if (e.key === 'Escape') {
-                setName(layer.name);
-                setRenaming(false);
-              }
-            }}
-          />
-        ) : (
-          <button
-            className="layer-name"
-            aria-current={active}
-            data-testid={`layer-${index}`}
-            onClick={() => engine.setActiveLayer(layer.id)}
-            onDoubleClick={() => {
-              setName(layer.name);
-              setRenaming(true);
-            }}
-          >
-            <span className="n">{layer.name}</span>
-            <span className="op">{Math.round(layer.opacity * 100)}%</span>
-          </button>
-        )}
-      </div>
-      {active && (
-        <LayerTools
-          engine={engine}
-          layer={layer}
-          index={index}
-          count={count}
-          onRename={() => {
-            setName(layer.name);
-            setRenaming(true);
-          }}
-        />
-      )}
-    </li>
-  );
-}
-
-function LayersTab({ engine }: { engine: Engine }) {
-  const layers = engine.layers;
-  const full = layers.length >= engine.maxLayers;
-  return (
-    <div className="tab-body" data-testid="layers-tab">
-      <div className="tab-head">
-        <span className="hint">
-          Wet paint mixes only with paint on its own layer. A thin layer glazes the ones below.
-        </span>
-        <button
-          className="add"
-          onClick={() => engine.addLayer()}
-          disabled={full}
-          aria-label="Add layer"
-          title={full ? `At most ${engine.maxLayers} layers` : 'Add a layer'}
-          data-testid="layer-add"
-        >
-          <Ic.plus />
-        </button>
-      </div>
-      <ol className="layer-list" aria-label="Layers, top first">
-        {[...layers]
-          .map((layer, index) => ({ layer, index }))
-          .reverse()
-          .map(({ layer, index }) => (
-            <LayerRow
-              key={layer.id}
-              engine={engine}
-              layer={layer}
-              index={index}
-              count={layers.length}
-              active={layer.id === engine.activeLayer}
-            />
-          ))}
-      </ol>
-      <span className="count">
-        {layers.length} / {engine.maxLayers}
-      </span>
-    </div>
-  );
-}
-
 /* ------------------------------------------------------------ panel */
 
 /**
- * Right-hand drawer: paint layers. (The sheet itself — texture, ground,
- * format — lives with the lamp in the Canvas & light sheet.)
- * Collapsed, it is a single button on the right edge.
+ * Layers as a slim strip on the right edge: a picture of each layer, top
+ * first. Tap one to paint on it; tap the active one for its opacity and
+ * actions. (The sheet itself — texture, ground, format — lives with the lamp
+ * in the Canvas & light sheet.) Collapsed, it is a single button.
  */
 export function SidePanel(p: {
   engine: Engine;
@@ -268,7 +272,14 @@ export function SidePanel(p: {
   const { engine } = p;
   const [, tick] = useState(0);
   useEffect(() => engine.on('change', () => tick((n) => n + 1)), [engine]);
-  const activeIndex = engine.layers.findIndex((l) => l.id === engine.activeLayer);
+  const [toolsFor, setToolsFor] = useState<string | null>(null);
+  const [toolsTop, setToolsTop] = useState(0);
+  const panelRef = useRef<HTMLElement>(null);
+  const layers = engine.layers;
+  const activeIndex = layers.findIndex((l) => l.id === engine.activeLayer);
+
+  // Closing the strip, or picking another layer, puts the options away.
+  if (toolsFor && (!p.open || toolsFor !== engine.activeLayer)) setToolsFor(null);
 
   if (!p.open)
     return (
@@ -285,16 +296,107 @@ export function SidePanel(p: {
     );
 
   return (
-    <aside className="side-panel" aria-label="Layers" data-testid="side-panel">
-      <header>
-        <h3 className="title">
-          <Ic.layers /> Layers
-        </h3>
-        <button className="icon-btn" aria-label="Close" onClick={() => p.onOpenChange(false)}>
-          <Ic.close />
-        </button>
-      </header>
-      <LayersTab engine={engine} />
+    <aside className="side-panel" ref={panelRef} aria-label="Layers" data-testid="side-panel">
+      <LayerStrip
+        engine={engine}
+        toolsFor={toolsFor}
+        onPick={(id, el) => {
+          if (id !== engine.activeLayer) {
+            engine.setActiveLayer(id);
+            setToolsFor(null);
+            return;
+          }
+          if (toolsFor === id) return setToolsFor(null);
+          const box = panelRef.current?.getBoundingClientRect();
+          const r = el.getBoundingClientRect();
+          setToolsTop(box ? Math.max(0, r.top - box.top) : 0);
+          setToolsFor(id);
+        }}
+        onClose={() => p.onOpenChange(false)}
+      />
+      {toolsFor && activeIndex >= 0 && (
+        <LayerTools
+          key={toolsFor}
+          engine={engine}
+          layer={layers[activeIndex]!}
+          index={activeIndex}
+          count={layers.length}
+          top={toolsTop}
+          onClose={() => setToolsFor(null)}
+        />
+      )}
     </aside>
+  );
+}
+
+function LayerStrip(p: {
+  engine: Engine;
+  toolsFor: string | null;
+  onPick: (id: string, el: HTMLElement) => void;
+  onClose: () => void;
+}) {
+  const { engine } = p;
+  const thumbs = useThumbnails(engine);
+  const layers = engine.layers;
+  const full = layers.length >= engine.maxLayers;
+  const ground = engine.doc.canvas.ground;
+  const aspect = engine.canvasWidth / engine.canvasHeight;
+  return (
+    <div className="strip" data-testid="layers-tab">
+      <button className="icon-btn strip-close" aria-label="Close" onClick={p.onClose}>
+        <Ic.close />
+      </button>
+      <ol className="layer-list" aria-label="Layers, top first">
+        {[...layers]
+          .map((layer, index) => ({ layer, index }))
+          .reverse()
+          .map(({ layer, index }) => {
+            const active = layer.id === engine.activeLayer;
+            return (
+              <li
+                key={layer.id}
+                className="layer"
+                data-active={active}
+                data-hidden={!layer.visible}
+                data-open={p.toolsFor === layer.id}
+              >
+                <button
+                  className="layer-card"
+                  aria-current={active}
+                  aria-label={`${layer.name}, ${Math.round(layer.opacity * 100)}%`}
+                  title={active ? `${layer.name} · tap for options` : layer.name}
+                  data-testid={`layer-${index}`}
+                  onClick={(e) => p.onPick(layer.id, e.currentTarget)}
+                >
+                  <Thumb data={thumbs.get(layer.id)} ground={ground} aspect={aspect} />
+                  {layer.opacity < 1 && (
+                    <span className="op" style={{ width: `${layer.opacity * 100}%` }} />
+                  )}
+                  <span className="num">{index + 1}</span>
+                </button>
+                <button
+                  className="eye"
+                  aria-label={layer.visible ? `Hide ${layer.name}` : `Show ${layer.name}`}
+                  aria-pressed={!layer.visible}
+                  data-testid={`layer-eye-${index}`}
+                  onClick={() => engine.updateLayer(layer.id, { visible: !layer.visible })}
+                >
+                  {layer.visible ? <Ic.eye /> : <Ic.eyeOff />}
+                </button>
+              </li>
+            );
+          })}
+      </ol>
+      <button
+        className="add"
+        onClick={() => engine.addLayer()}
+        disabled={full}
+        aria-label="Add layer"
+        title={full ? `At most ${engine.maxLayers} layers` : 'Add a layer'}
+        data-testid="layer-add"
+      >
+        <Ic.plus />
+      </button>
+    </div>
   );
 }

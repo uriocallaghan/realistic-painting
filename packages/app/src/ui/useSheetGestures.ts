@@ -56,7 +56,7 @@ export function useSheetGestures(root: RefObject<HTMLElement | null>): void {
         peek = { sheet, target };
         return;
       }
-      if (t.closest(INTERACTIVE)) return;
+      if (t.closest(INTERACTIVE) || !sheet.matches('.sheet')) return;
       const inHeader = t.closest('header') !== null;
       if (!inHeader && e.clientY - sheet.getBoundingClientRect().top > HANDLE_ZONE) return;
       drag = { sheet, id: e.pointerId, y0: e.clientY, dy: 0, active: false, recent: [] };

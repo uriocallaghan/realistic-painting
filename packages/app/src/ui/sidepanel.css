@@ -46,23 +46,38 @@
   text-align: center;
 }
 
+/* Layers: a slim strip of pictures on the right edge. The aside itself is
+   only a positioning box; the strip and the options card are the glass. */
 .side-panel {
   position: absolute;
   right: calc(var(--sar) + var(--gap));
   top: calc(var(--sat) + var(--gap) + 62px);
   bottom: calc(var(--sab) + var(--gap) + var(--dock-h) + 12px);
-  width: min(360px, calc(100vw - 2 * var(--gap)));
   z-index: 20;
   display: flex;
+  flex-direction: row-reverse;
+  align-items: flex-start;
+  gap: 8px;
+  pointer-events: none;
+}
+.side-panel > * {
+  pointer-events: auto;
+}
+.side-panel .strip {
+  width: 76px;
+  max-height: 100%;
+  display: flex;
   flex-direction: column;
-  border-radius: var(--r-card);
+  align-items: center;
+  gap: 6px;
+  padding: 6px 0 8px;
+  border-radius: 26px;
   background: var(--glass-strong);
   -webkit-backdrop-filter: var(--blur);
   backdrop-filter: var(--blur);
   box-shadow:
     var(--shadow),
     inset 0 0 0 1px var(--hairline);
-  overflow: hidden;
   animation: slide-in var(--t-slow) var(--out) both;
 }
 @keyframes slide-in {
@@ -70,37 +85,6 @@
     opacity: 0;
     transform: translateX(24px);
   }
-}
-.side-panel header {
-  flex: none;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 14px 12px 8px 14px;
-}
-.side-panel header .title {
-  flex: 1;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: 0 0 0 4px;
-  font-size: 17px;
-  font-weight: 500;
-  letter-spacing: -0.02em;
-}
-.side-panel header .segment {
-  flex: 1;
-}
-.side-panel header .segment button {
-  flex: 1;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-}
-.side-panel header .segment svg {
-  width: 17px;
-  height: 17px;
 }
 
 .side-panel .icon-btn {
@@ -127,44 +111,19 @@
   background: var(--danger, #ff5a4e);
   color: #fff;
 }
-
-.side-panel .tab-body {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  -webkit-overflow-scrolling: touch;
-  overscroll-behavior: contain;
-  padding: 4px 16px 20px;
-}
-.side-panel h4 {
-  margin: 18px 0 8px;
-  font-size: 12px;
-  font-weight: 500;
+.side-panel .strip-close {
+  width: 36px;
+  height: 36px;
   color: var(--text-2);
 }
-.side-panel h4:first-child {
-  margin-top: 6px;
-}
-.side-panel .hint {
-  display: block;
-  color: var(--text-2);
-  font-size: 12px;
-  line-height: 1.4;
+.side-panel .strip-close svg {
+  width: 18px;
+  height: 18px;
 }
 
-/* Layers */
-.side-panel .tab-head {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  margin: 4px 0 12px;
-}
-.side-panel .tab-head .hint {
-  flex: 1;
-}
 .side-panel .add {
-  width: 48px;
-  height: 48px;
+  width: 44px;
+  height: 44px;
   flex: none;
   display: grid;
   place-items: center;
@@ -179,55 +138,174 @@
 .side-panel .add:disabled {
   opacity: 0.3;
 }
+
 .layer-list {
   list-style: none;
   margin: 0;
-  padding: 0;
+  padding: 4px 8px;
+  min-height: 0;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
+}
+.layer-list::-webkit-scrollbar {
+  display: none;
 }
 .layer {
-  border-radius: 18px;
-  background: var(--fill);
-  transition: background var(--t-med) var(--out);
+  position: relative;
+  width: 60px;
 }
-.layer[data-active='true'] {
-  background: var(--fill-3);
-  box-shadow: inset 0 0 0 1.5px rgba(255, 255, 255, 0.55);
+.layer-card {
+  position: relative;
+  display: block;
+  width: 100%;
+  padding: 0;
+  border-radius: 12px;
+  overflow: hidden;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.12);
+  transition:
+    transform var(--t-med) var(--spring),
+    opacity var(--t-med) var(--out);
 }
-.layer[data-hidden='true'] .layer-name {
-  opacity: 0.45;
+.layer-card:active {
+  transform: scale(0.95);
 }
-.layer-row {
+.layer-card .thumb {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-height: 84px;
+  object-fit: contain;
+  border-radius: 12px;
+}
+/* The ring sits outside the picture, so the paint is never covered. */
+.layer[data-active='true'] .layer-card {
+  box-shadow:
+    0 0 0 2px var(--glass-strong),
+    0 0 0 4px #fff;
+}
+.layer[data-hidden='true'] .layer-card {
+  opacity: 0.35;
+}
+.layer-card .num {
+  position: absolute;
+  left: 4px;
+  top: 4px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.55);
+  color: #fff;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 16px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.layer[data-active='true'] .layer-card .num {
+  background: #fff;
+  color: #000;
+}
+/* Opacity below 100 % shows as a bar along the bottom edge. */
+.layer-card .op {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  height: 3px;
+  background: #fff;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.35);
+}
+.layer .eye {
+  position: absolute;
+  right: -4px;
+  bottom: -4px;
+  width: 24px;
+  height: 24px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: rgba(20, 20, 20, 0.92);
+  box-shadow: inset 0 0 0 1px var(--hairline);
+  color: var(--text);
+  opacity: 0;
+  transition: opacity var(--t-med) var(--out);
+}
+/* Touch: no hover, so the eye is always there; a pointer shows it on hover. */
+@media (hover: none) {
+  .layer .eye {
+    opacity: 1;
+  }
+}
+.layer:hover .eye,
+.layer .eye:focus-visible,
+.layer[data-hidden='true'] .eye {
+  opacity: 1;
+}
+.layer .eye::after {
+  /* a bigger hit area than the dot */
+  content: '';
+  position: absolute;
+  inset: -8px;
+}
+.side-panel .layer .eye svg {
+  width: 14px;
+  height: 14px;
+  stroke-width: 1.8;
+}
+
+/* Options of the active layer, beside the strip. */
+.layer-pop {
+  position: relative;
+  width: 248px;
+  padding: 8px 12px 10px;
+  border-radius: 22px;
+  background: var(--glass-strong);
+  -webkit-backdrop-filter: var(--blur);
+  backdrop-filter: var(--blur);
+  box-shadow:
+    var(--shadow),
+    inset 0 0 0 1px var(--hairline);
+  animation: pop-in var(--t-med) var(--out) both;
+}
+@keyframes pop-in {
+  from {
+    opacity: 0;
+    transform: translateX(10px) scale(0.97);
+  }
+}
+.layer-pop .pop-head {
   display: flex;
   align-items: center;
-  gap: 2px;
-  padding: 4px;
+  gap: 4px;
+  margin-bottom: 2px;
 }
-.layer-name {
+.pop-name {
   flex: 1;
   min-width: 0;
-  min-height: 44px;
+  height: 40px;
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 0 12px 0 6px;
-  border-radius: 14px;
+  gap: 6px;
+  padding: 0 6px;
+  border-radius: 12px;
   color: var(--text);
   font-weight: 500;
   text-align: left;
 }
-.layer-name .n {
+.pop-name span {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.layer-name .op {
+.side-panel .pop-name svg {
+  width: 14px;
+  height: 14px;
   color: var(--text-2);
-  font-size: 12px;
-  font-variant-numeric: tabular-nums;
 }
 .layer-name-input {
   flex: 1;
@@ -241,24 +319,13 @@
   font: inherit;
   font-weight: 500;
 }
-.layer-tools {
-  padding: 0 12px 10px;
-}
-.layer-tools .row {
-  grid-template-columns: 64px 1fr 44px;
+.layer-pop .row {
+  grid-template-columns: 58px 1fr 40px;
 }
 .layer-actions {
   display: flex;
   justify-content: space-between;
   margin-top: 2px;
-}
-.side-panel .count {
-  display: block;
-  margin-top: 10px;
-  text-align: right;
-  color: var(--text-2);
-  font-size: 12px;
-  font-variant-numeric: tabular-nums;
 }
 
 /* Canvas */
@@ -417,7 +484,7 @@
   margin-bottom: 8px;
 }
 
-/* Phones: a bottom sheet; the handle sits above the dock. */
+/* Phones: the handle sits above the dock; the strip stays on the right edge. */
 @media (max-width: 720px) {
   .side-handle {
     top: auto;
@@ -427,35 +494,7 @@
   .side-handle:active {
     transform: scale(0.94);
   }
-  .side-panel {
-    left: 0;
-    right: 0;
-    top: auto;
-    bottom: 0;
-    width: auto;
-    max-height: 72vh;
-    max-height: 72dvh;
-    border-radius: 30px 30px 0 0;
-    padding-bottom: var(--sab);
-    animation-name: rise;
-  }
   .ground-grid {
     grid-template-columns: repeat(6, 1fr);
-  }
-  .side-panel {
-    touch-action: none;
-  }
-  .side-panel .tab-body {
-    touch-action: pan-y;
-  }
-  .side-panel::before {
-    content: '';
-    align-self: center;
-    flex: none;
-    width: 38px;
-    height: 5px;
-    margin-top: 8px;
-    border-radius: 3px;
-    background: var(--fill-3);
   }
 }
