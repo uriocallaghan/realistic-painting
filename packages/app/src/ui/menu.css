@@ -1,0 +1,312 @@
+/* Top-left menu: icon tiles, a strip of paintings, and New painting with its format. Uses the tokens of styles.css. */
+
+.sheet.menu-sheet {
+  width: min(360px, calc(100vw - 2 * var(--gap)));
+}
+.menu-sheet header {
+  gap: 6px;
+  padding: 10px 8px 4px 14px;
+}
+.menu-sheet header .btn.icon {
+  min-width: 36px;
+  min-height: 36px;
+}
+.menu-sheet h3 {
+  font-size: 16px;
+}
+.menu-sheet .body {
+  padding: 4px 12px 14px;
+}
+.menu-sheet h4 {
+  margin: 12px 4px 6px;
+}
+.menu-mark {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+}
+.menu-mark svg {
+  width: 20px;
+  height: 20px;
+}
+
+/* Icon tiles */
+.menu-tiles {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+}
+.menu-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 64px;
+  padding: 0 2px;
+  border-radius: 16px;
+  background: var(--fill);
+  color: var(--text);
+  font-size: 11px;
+  font-weight: 500;
+  transition:
+    background var(--t-fast),
+    color var(--t-fast),
+    transform var(--t-med) var(--spring);
+}
+.menu-tile svg {
+  width: 22px;
+  height: 22px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.menu-tile span {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-2);
+}
+.menu-tile:active {
+  transform: scale(0.94);
+}
+@media (hover: hover) {
+  .menu-tile:hover {
+    background: var(--fill-2);
+  }
+}
+.menu-tile[aria-pressed='true'] {
+  background: #fff;
+  color: #000;
+}
+.menu-tile[aria-pressed='true'] span {
+  color: #000;
+}
+
+.menu-pressure {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 8px;
+  padding: 0 12px;
+  height: 40px;
+  border-radius: 14px;
+  background: var(--fill);
+  font-size: 12px;
+  color: var(--text-2);
+}
+.menu-pressure input {
+  flex: 1;
+}
+.menu-pressure .sub {
+  min-width: 32px;
+  text-align: right;
+}
+.menu-note {
+  margin: 8px 4px 0;
+  color: var(--text-2);
+  font-size: 12px;
+  line-height: 1.35;
+}
+
+/* Paintings: a strip of cards that scrolls sideways */
+.menu-docs {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  scroll-snap-type: x proximity;
+  scrollbar-width: none;
+  margin: 0 -12px;
+  padding: 0 12px;
+}
+.menu-docs::-webkit-scrollbar {
+  display: none;
+}
+.menu-doc {
+  position: relative;
+  flex: none;
+  width: 112px;
+  scroll-snap-align: start;
+}
+.menu-doc .open {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: flex-end;
+  gap: 2px;
+  width: 100%;
+  height: 64px;
+  padding: 8px 10px;
+  border-radius: 14px;
+  background: var(--fill);
+  text-align: left;
+}
+.menu-doc[data-current='true'] .open {
+  box-shadow: inset 0 0 0 1.5px var(--focus);
+  cursor: default;
+}
+.menu-doc .open b {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  font-weight: 500;
+}
+.menu-doc .open span {
+  color: var(--text-2);
+  font-size: 11px;
+}
+.menu-doc .del {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: var(--r-pill);
+  color: var(--text-3);
+}
+.menu-doc .del svg {
+  width: 15px;
+  height: 15px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.menu-doc .del.confirm {
+  width: auto;
+  padding: 0 8px;
+  background: var(--danger);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 500;
+}
+
+/* New painting */
+.menu-input {
+  width: 100%;
+  height: 40px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 14px;
+  background: var(--fill);
+  outline: none;
+  font-size: 16px;
+  -webkit-user-select: text;
+  user-select: text;
+}
+.menu-input:focus {
+  box-shadow: inset 0 0 0 2px rgba(255, 255, 255, 0.4);
+}
+.menu-formats {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 5px;
+  margin-top: 8px;
+}
+.menu-formats button {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  height: 64px;
+  padding: 8px 2px 7px;
+  border-radius: 14px;
+  background: var(--fill);
+  color: var(--text-2);
+  font-size: 11px;
+  font-weight: 500;
+  transition:
+    background var(--t-fast),
+    transform var(--t-med) var(--spring);
+}
+.menu-formats button:active {
+  transform: scale(0.94);
+}
+.menu-formats .shape {
+  border-radius: 3px;
+  box-shadow: inset 0 0 0 1.5px currentColor;
+  transition:
+    width var(--t-med) var(--spring),
+    height var(--t-med) var(--spring);
+}
+.menu-formats button[aria-pressed='true'] {
+  background: #fff;
+  color: #000;
+}
+.menu-row {
+  display: flex;
+  gap: 6px;
+  margin-top: 8px;
+}
+.menu-row .segment {
+  padding: 3px;
+}
+.menu-row .segment:last-child {
+  flex: 1;
+}
+.menu-row .segment:last-child button {
+  flex: 1;
+  padding: 0 4px;
+}
+.menu-row .segment button {
+  min-height: 32px;
+  font-size: 12px;
+}
+.segment.icons button {
+  display: grid;
+  place-items: center;
+  padding: 0 9px;
+}
+.segment.icons svg {
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+}
+.menu-surfaces {
+  display: flex;
+  gap: 5px;
+  margin: 8px -12px 0;
+  padding: 0 12px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.menu-surfaces::-webkit-scrollbar {
+  display: none;
+}
+.menu-surfaces button {
+  flex: none;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: var(--r-pill);
+  background: var(--fill);
+  color: var(--text-2);
+  font-size: 12px;
+  font-weight: 500;
+}
+.menu-surfaces button[aria-pressed='true'] {
+  background: #fff;
+  color: #000;
+}
+.menu-create {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 12px;
+}
+.menu-create .dims {
+  color: var(--text-2);
+  font-size: 12px;
+}

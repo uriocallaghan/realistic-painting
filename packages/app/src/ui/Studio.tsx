@@ -610,11 +610,11 @@ export function Studio({
     async (spec: NewPaintingSpec) => {
       setMenuOpen(false);
       await engine.newDocument(
-        { width: spec.size, height: spec.size, substratePreset: spec.substrate },
+        { width: spec.width, height: spec.height, substratePreset: spec.substrate },
         spec.title,
       );
       fitView();
-      showToast(`New ${spec.size} px canvas`);
+      showToast(`New ${spec.width} × ${spec.height} canvas`);
     },
     [engine, fitView, showToast],
   );

@@ -91,7 +91,7 @@ const GROUNDS: { hex: string; name: string }[] = [
   { hex: '#27241f', name: 'Black gesso' },
 ];
 
-const FORMATS: { id: string; name: string; ratio: number }[] = [
+export const FORMATS: { id: string; name: string; ratio: number }[] = [
   { id: '1:1', name: 'Square', ratio: 1 },
   { id: '4:5', name: '4:5', ratio: 4 / 5 },
   { id: '3:4', name: '3:4', ratio: 3 / 4 },

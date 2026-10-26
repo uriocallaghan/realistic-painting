@@ -165,6 +165,64 @@ export const Icons = {
       <path d="M5 12.5l4.5 4.5L19 7.5" />
     </I>
   ),
+  /** New painting: a blank stretched canvas with a plus. */
+  newCanvas: () => (
+    <I label="new-canvas">
+      <rect x="4" y="3.5" width="16" height="17" rx="2" />
+      <path d="M12 8.5v7M8.5 12h7" />
+    </I>
+  ),
+  rename: () => (
+    <I label="rename">
+      <path d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16z" />
+      <path d="M13.5 6.5l4 4" />
+    </I>
+  ),
+  finger: () => (
+    <I label="finger">
+      <path d="M9 12V5.5a1.75 1.75 0 0 1 3.5 0V11" />
+      <path d="M12.5 10.5a1.75 1.75 0 0 1 3.5 0v1a1.75 1.75 0 0 1 3.5 0V15a6 6 0 0 1-6 6h-1.2a6 6 0 0 1-4.9-2.6L4.6 15a1.8 1.8 0 0 1 2.8-2.2L9 14.5" />
+    </I>
+  ),
+  lab: () => (
+    <I label="lab">
+      <path d="M9.5 3.5h5M10.5 3.5v5.5L5 18.5a1.4 1.4 0 0 0 1.2 2h11.6a1.4 1.4 0 0 0 1.2-2L13.5 9V3.5" />
+      <path d="M7.5 14.5h9" />
+    </I>
+  ),
+  gestures: () => (
+    <I label="gestures">
+      <circle cx="8" cy="9" r="3" />
+      <circle cx="16" cy="15" r="3" />
+      <path d="M10.5 6.5l3-3M13.5 17.5l-3 3" />
+    </I>
+  ),
+  pulse: () => (
+    <I label="pulse">
+      <path d="M3 12h4l2.5-6 5 12 2.5-6h4" />
+    </I>
+  ),
+  info: () => (
+    <I label="info">
+      <circle cx="12" cy="12" r="8.5" />
+      <path d="M12 11v5.5M12 7.5v.5" />
+    </I>
+  ),
+  back: () => (
+    <I label="back">
+      <path d="M14.5 6l-6 6 6 6" />
+    </I>
+  ),
+  portrait: () => (
+    <I label="portrait">
+      <rect x="7" y="3.5" width="10" height="17" rx="2" />
+    </I>
+  ),
+  landscape: () => (
+    <I label="landscape">
+      <rect x="3.5" y="7" width="17" height="10" rx="2" />
+    </I>
+  ),
   /** The app mark: a single loaded flat brush stroke. */
   mark: () => (
     <svg viewBox="0 0 24 24" aria-hidden="true" data-icon="mark">
