@@ -38,10 +38,9 @@ const GROUND_REF: vec3f = vec3f(0.82, 0.78, 0.70);
 // Share of the key light that ambient occlusion also hides (it is a soft box).
 const KEY_AO: f32 = 0.5;
 // How much of the occlusion survives inside the paint film.
-const AO_IN_PAINT: f32 = 0.55;
-// Curvature (2 px Laplacian of the visual relief, per px of pitch) at which a
-// crest or hollow counts fully (CpuPipeline CREST_REF).
-const CREST_REF: f32 = 0.35;
+const AO_IN_PAINT: f32 = 0.35;
+// Micro-tooth of the film (pigment grains): roughness variation per half pixel.
+const GRAIN: f32 = 0.12;
 
 struct VSOut {
   @builtin(position) pos: vec4f,
@@ -168,13 +167,6 @@ fn fs_main(in: VSOut) -> @location(0) vec4f {
   let hpx = clamp(vec2i(floor(c)), vec2i(0), vec2i(U.canvas.xy) - 1);
   // Paint height of the whole stack (shade.wgsl).
   let h = textureLoad(shadeTex, hpx, 0).w;
-  // Curvature of the relief: convex crests and ridge tops (< 0), hollows and grooves (> 0).
-  let cmax = vec2i(U.canvas.xy) - 1;
-  let hE = textureLoad(shadeTex, clamp(hpx + vec2i(2, 0), vec2i(0), cmax), 0).w;
-  let hW = textureLoad(shadeTex, clamp(hpx - vec2i(2, 0), vec2i(0), cmax), 0).w;
-  let hS = textureLoad(shadeTex, clamp(hpx + vec2i(0, 2), vec2i(0), cmax), 0).w;
-  let hN = textureLoad(shadeTex, clamp(hpx - vec2i(0, 2), vec2i(0), cmax), 0).w;
-  let lapH = (hE + hW + hS + hN - 4.0 * h) * U.surface.x / (4.0 * U.canvas.z);
 
   // Ground: primed linen, the gesso evens out the raw fibre colour.
   let linen = U.ground.rgb * (0.90 + 0.10 * sub.b) * (0.94 + 0.06 * sub.r);
@@ -241,15 +233,10 @@ fn fs_main(in: VSOut) -> @location(0) vec4f {
   // Gloss: 0 matte (lean paint, no oil on top), 1 satin oil, 2 varnished.
   let gloss = U.surface.y;
   // The tool sets the finish (phys.z); fresh oil is smoother than the dried film.
-  // Impasto: surface tension pulls the oil smooth over every crest, so ridge
-  // tops and lumps catch crisp glints; pigment settles in the hollows, which
-  // stay matte and half hidden from the lamp.
-  let crest = smoothstep(0.0, CREST_REF, -lapH) * cov;
-  let hollow = smoothstep(0.0, CREST_REF, lapH) * cov;
-  let roughPaint = clamp(finish, 0.03, 1.0) * mix(1.0, 0.6, wet) * (1.0 + 0.35 * grain)
-    * (1.3 - 0.3 * gloss) * (1.0 - 0.3 * crest) * (1.0 + 0.4 * hollow);
+  let roughPaint = clamp(finish, 0.03, 1.0) * mix(1.0, 0.6, wet) * (1.0 + GRAIN * grain)
+    * (1.3 - 0.3 * gloss);
   let rough = clamp(mix(0.85, roughPaint, cov), 0.05, 1.0);
-  let specK = (gloss * cov + (1.0 - cov)) * (1.0 + 0.35 * crest) * (1.0 - 0.45 * hollow);
+  let specK = gloss * cov + (1.0 - cov);
   let f0 = vec3f(mix(0.02, mix(0.03, 0.045, wet), cov));
   let v = vec3f(0.0, 0.0, 1.0);
   // Light scatters inside a thick body of paint and wraps round its shoulders:
@@ -277,8 +264,7 @@ fn fs_main(in: VSOut) -> @location(0) vec4f {
   let nv = max(dot(n, v), 1e-3);
   let fres = f0 + (vec3f(1.0) - f0) * pow(1.0 - nv, 5.0);
   let keyDir = select(vec2f(0.0, 1.0), normalize(l0.xy), length(l0.xy) > 1e-3);
-  let specEnv = fres * studio_env(r, rough, keyDir) * U.light0.w * mix(0.35, 1.0, ao) * cov * gloss
-    * (1.0 + 0.35 * crest) * (1.0 - 0.45 * hollow);
+  let specEnv = fres * studio_env(r, rough, keyDir) * U.light0.w * mix(0.35, 1.0, ao) * cov * gloss;
 
   // Calibrate so a flat, unshadowed film under the default lamp reflects
   // exactly its albedo: the colour picked on the palette is the colour seen,

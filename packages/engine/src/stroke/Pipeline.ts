@@ -4,7 +4,7 @@
  *
  * Per batch (≤ 32 substeps):
  *   snapshot(rect) → P1 bristle_load → P2 deposit → snapshot → P3 displace →
- *   snapshot → P4 mixwet → shade(rect + halo)
+ *   snapshot → P3b paste → snapshot → P4 mixwet → shade(rect + halo)
  * Drying (P5) runs on a timer over window-sized chunks of the whole canvas.
  */
 import type {
@@ -65,6 +65,7 @@ export class Pipeline {
   private pBristle!: ComputePipeline;
   private pDeposit!: ComputePipeline;
   private pDisplace!: ComputePipeline;
+  private pPaste!: ComputePipeline;
   private pMixwet!: ComputePipeline;
   private pDry!: ComputePipeline;
   private pShade!: ComputePipeline;
@@ -105,6 +106,7 @@ export class Pipeline {
   private bgBristle!: BindGroup;
   private bgDeposit!: BindGroup;
   private bgDisplace!: BindGroup;
+  private bgPaste!: BindGroup;
   private bgMixwet!: BindGroup;
   /** one per layer slot: drying runs on every wet layer, not only the active one */
   private bgDry: BindGroup[] = [];
@@ -269,6 +271,22 @@ export class Pipeline {
         { binding: 10, kind: 'storage-read' },
       ],
     });
+    this.pPaste = b.createComputePipeline({
+      label: 'paste',
+      code: composeShader('paste'),
+      entry: 'main',
+      bindings: [
+        { binding: 0, kind: 'uniform' },
+        { binding: 1, kind: 'texture', format: 'r32float' },
+        { binding: 2, kind: 'texture', format: 'rgba16float' },
+        { binding: 3, kind: 'storage-texture-write', format: 'r32float' },
+        { binding: 4, kind: 'storage-read' },
+        { binding: 5, kind: 'storage-read' },
+        { binding: 6, kind: 'storage-read' },
+        { binding: 7, kind: 'storage-read' },
+        { binding: 8, kind: 'storage-texture-write', format: 'rgba16float' },
+      ],
+    });
     this.pMixwet = b.createComputePipeline({
       label: 'mixwet',
       code: composeShader('mixwet', pw),
@@ -381,6 +399,17 @@ export class Pipeline {
       { binding: 9, buffer: this.cellCount },
       { binding: 10, buffer: this.cellItems },
     ]);
+    this.bgPaste = b.createBindGroup('bg-paste', this.pPaste, [
+      { binding: 0, buffer: this.uniform },
+      { binding: 1, texture: c.winHeight },
+      { binding: 2, texture: c.winPhys },
+      { binding: 3, texture: c.height_, layer: a },
+      { binding: 4, buffer: this.geom },
+      { binding: 5, buffer: this.cellStart },
+      { binding: 6, buffer: this.cellCount },
+      { binding: 7, buffer: this.cellItems },
+      { binding: 8, texture: c.phys, layer: a },
+    ]);
     this.bgMixwet = b.createBindGroup('bg-mixwet', this.pMixwet, [
       { binding: 0, buffer: this.uniform },
       { binding: 1, texture: c.winPaint },
@@ -448,7 +477,7 @@ export class Pipeline {
       brush?.crumble ?? 0,
       brush?.tooth ?? 0,
       brush?.hidingGain ?? 1,
-      0,
+      brush?.press ?? 0,
       0,
       0,
     ]);
@@ -632,6 +661,10 @@ export class Pipeline {
     if (this.params.passes.displace) {
       c.snapshot(rec, rect);
       rec.compute(this.pDisplace, this.bgDisplace, wx, wy, 1, 'displace');
+    }
+    if (this.params.passes.paste) {
+      c.snapshot(rec, rect, { height: true, phys: true });
+      rec.compute(this.pPaste, this.bgPaste, wx, wy, 1, 'paste');
     }
     if (this.params.passes.mixwet) {
       c.snapshot(rec, rect);

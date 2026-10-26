@@ -23,26 +23,43 @@
 const GROUND: vec3f = vec3f(0.82, 0.78, 0.70);
 // Physical ceiling on the film (µm), mirrors MAX_FILM_UM in BristleModel.ts.
 const MAX_FILM_UM: f32 = 3000.0;
+// Film the hairs cannot lift out of the canvas tooth (BristleModel FILM_HOLD_UM).
+const FILM_HOLD_UM: f32 = 10.0;
 // How much of the wet relief under a pressed brush is flattened per batch
 // (CpuPipeline LEVEL_UNDER_BRUSH).
 const LEVEL_UNDER_BRUSH: f32 = 0.55;
 
-// Paste crumbs (CpuPipeline CRUMB_FILM_UM): the film over which a body of
-// paint goes from smooth to lumpy.
-const CRUMB_FILM_LO: f32 = 12.0;
-const CRUMB_FILM_HI: f32 = 80.0;
 // Relief of the film under the hairs that spans the whole dry-brush gate, µm (CpuPipeline RELIEF_REF_UM).
 const RELIEF_REF_UM: f32 = 90.0;
+// Reach of the paste a loaded hair carries, as a multiple of its own contact
+// radius (CpuPipeline PASTE_SPREAD). Must stay within the cell grid's 1.6 r.
+const PASTE_SPREAD: f32 = 1.6;
 
-// Oil paste is not a liquid sheet: a thick body tears into small lumps as the
-// hairs drag it (2–6 px, about 0.3–1 mm), and a brush running dry breaks up
-// more. Each stroke has its own offset in the noise field, so its lumps land
-// on top of the previous stroke's instead of lining up with them. Mean ≈ 1:
-// it moves paint around, it does not add any.
+// A loaded hair drags a bead of paste wider than itself, and neighbouring
+// beads join into one continuous film: a loaded brush lays a body of paint,
+// with the hairs' marks only in its surface. As the brush empties the bead
+// shrinks to the hair, and the mark breaks into separate hair lines (scumble).
+// Only paste does this: a dry stick or a fluid ink (tooth ≠ 0) marks where it touches.
+fn paste_radius(r: f32, fill: f32) -> f32 {
+  let pasty = 1.0 - clamp(abs(U.params5.w) * 4.0, 0.0, 1.0);
+  return r * mix(1.0, PASTE_SPREAD, smoothstep(0.3, 0.9, fill) * pasty);
+}
+
+// Crumbs of a dry, waxy stick (CpuPipeline CRUMB_FILM_UM): the film over
+// which a pastel's mark goes from smooth to crumbly.
+const CRUMB_FILM_LO: f32 = 12.0;
+const CRUMB_FILM_HI: f32 = 80.0;
+
+// An oil pastel or wax stick breaks into small crumbs as it is dragged
+// (2–6 px), more as the mark thins out. Each stroke has its own offset in the
+// noise field. Mean ≈ 1: it moves material around, it does not add any. Oil
+// paint does not crumble (BrushPreset.crumble absent): it is a plastic paste,
+// shaped by paste.wgsl.
 fn crumb(pc: vec2f, film: f32, fill: f32) -> f32 {
+  let a = U.params5.z * smoothstep(CRUMB_FILM_LO, CRUMB_FILM_HI, film) * (0.6 + 0.4 * (1.0 - fill));
+  if (a <= 0.0) { return 1.0; }
   let q = pc + U.params5.xy;
   let n = 0.6 * vnoise(q / 2.3) + 0.4 * vnoise(q / 5.7 + vec2f(31.7, 11.3));
-  let a = U.params5.z * smoothstep(CRUMB_FILM_LO, CRUMB_FILM_HI, film) * (0.6 + 0.4 * (1.0 - fill));
   return max(0.0, 1.0 + a * (2.0 * smoothstep(0.3, 0.7, n) - 1.0));
 }
 
@@ -129,7 +146,8 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
   for (var k = start; k < start + count; k = k + 1u) {
     let g0 = geom[2u * cellItems[k]];
     let d = pc - g0.xy;
-    if (dot(d, d) < g0.z * g0.z) { fmax = max(fmax, min(g0.w, 1.5)); }
+    let rp = g0.z * PASTE_SPREAD;
+    if (dot(d, d) < rp * rp) { fmax = max(fmax, min(g0.w, 1.5)); }
   }
   if (fmax <= 0.0) { return; }
   let relief = film_relief(lp);
@@ -140,19 +158,24 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     let g0 = geom[2u * s];
     let d = pc - g0.xy;
     let r = g0.z;
-    let t = dot(d, d) / (r * r);
-    if (t >= 1.0) { continue; }
-    touched = true;
-    let force = min(g0.w, 1.5);
-    let w = splat_kernel(t) / splat_norm(r);
     let o0 = sout[2u * s];
     let o1 = sout[2u * s + 1u];
+    let rp = paste_radius(r, o1.w);
+    let tp = dot(d, d) / (rp * rp);
+    if (tp >= 1.0) { continue; }
+    touched = true;
+    // The hair itself (pickup, groove) and the paste it lays (deposit).
+    let t = dot(d, d) / (r * r);
+    let hair = t < 1.0;
+    let force = min(g0.w, 1.5);
+    let w = select(0.0, splat_kernel(t) / splat_norm(r), hair);
+    let wp = splat_kernel(tp) / splat_norm(rp);
 
     // Paint the bristle lifted off the canvas. Coverage follows the film:
     // cov = 1 - exp(-h / kCov) is the invariant the deposit term builds up.
     let pick = o1.x * w;
     if (pick > 0.0) {
-      h = max(0.0, h - pick);
+      h = max(min(h, FILM_HOLD_UM), h - pick);
       paint.a = min(paint.a, 1.0 - exp(-h / kCov));
     }
 
@@ -170,7 +193,10 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     let tooth = U.params5.w;
     let dryness = max(tooth, 0.0);
     let weave = mix(sub.r, 0.5, 0.7 * dryness);
-    let surfaceTop = weave * (1.0 - burial) + (0.5 + relief) * burial + dry_grain(pc, tooth);
+    // Only a nearly empty tip rides the crests of the paint: a loaded one
+    // fills the hollows. A dry stick always rides them.
+    let ride = relief * max(1.0 - smoothstep(0.2, 0.55, fill), dryness);
+    let surfaceTop = weave * (1.0 - burial) + (0.5 + ride) * burial + dry_grain(pc, tooth);
     let thr = 1.1 - 1.3 * fill + dryness * (0.85 - 0.75 * force) + min(tooth, 0.0) * 0.8;
     // A wide contact (a knife edge) straddles weave tops and valleys, so its
     // gate is softer than a hair point's. Over a buried, flat film the gate
@@ -180,7 +206,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     let band = (0.15 + 0.08 * max(r - 1.0, 0.0)) * (1.0 + 2.0 * burial) * (1.0 + 0.4 * dryness);
     let gate = smoothstep(thr - band, thr + band, surfaceTop);
     // The film never grows past the physical ceiling; the excess stays on the brush.
-    let dep = min(o0.w * w * gate * crumb(pc, h, fill), max(0.0, MAX_FILM_UM - h));
+    let dep = min(o0.w * wp * gate * crumb(pc, h, fill), max(0.0, MAX_FILM_UM - h));
     if (dep > 0.0) {
       let hOld = h;
       let wetOld = phys.x;
@@ -216,7 +242,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     }
 
     // Groove: the tip presses into wet paint and pushes it to the rim.
-    if (h > 0.5 && phys.x > 0.02) {
+    if (hair && h > 0.5 && phys.x > 0.02) {
       let g = grooveK * force * phys.x * min(h, grooveCap);
       h = max(0.0, h - g * groove_kernel(t));
     }

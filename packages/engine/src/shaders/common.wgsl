@@ -17,7 +17,7 @@ struct FrameUniforms {
   params4: vec4f,
   // per-stroke crumb offset (x, y, px), tool crumble, tool tooth (dry media skip the valleys)
   params5: vec4f,
-  // tool hiding gain (a film this many times thicker covers and hides as much), 0, 0, 0
+  // tool hiding gain (a film this many times thicker covers and hides as much), tool press (paste.wgsl), 0, 0
   params6: vec4f,
 };
 

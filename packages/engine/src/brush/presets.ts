@@ -71,10 +71,16 @@ export interface BrushPreset {
    */
   finish: number;
   /**
-   * How much a thick body of paint tears into small lumps under this tool, 0..1. Stiff hog hair drags the
-   * paste into crumbs; a knife presses it into planes; a soft sable lays it smooth.
+   * How hard the tool presses wet paste into one surface across the stroke, 0..1 (paste.wgsl). A knife blade
+   * leaves a plane; the belly of a hog brush leaves the combing of its tufts; a dry brush barely touches it.
+   * Absent (0) for dry media.
    */
-  crumble: number;
+  press?: number;
+  /**
+   * How much a dry, waxy stick (oil pastel, crayon) breaks into small crumbs as it is dragged, 0..1. Absent for
+   * oil paint: paint is a plastic paste and does not crumble (paste.wgsl shapes it).
+   */
+  crumble?: number;
   /**
    * How much of the surface's tooth a dry medium skips, 0..1. Paint flows into the valleys of the weave; a pencil
    * or a pastel stick only rubs off on the peaks, and pressing harder pushes it further down. 0 for oil paint;
@@ -124,7 +130,7 @@ const HOG_BASE = {
   collection: 'oil' as const,
   tooth: 0,
   finish: 0.42,
-  crumble: 0.45,
+  press: 0.3,
   status: 'available' as const,
   lengthJitter: 0.03,
   stiffness: 9000,
@@ -161,7 +167,7 @@ export const HOG_FLAT: BrushPreset = {
 export const HOG_BRIGHT: BrushPreset = {
   ...HOG_BASE,
   finish: 0.45,
-  crumble: 0.5,
+  press: 0.35,
   id: 'hog-bright',
   name: 'Hog Bristle Bright',
   blurb: 'Short, square and very stiff. Thick impasto dabs with a clean edge.',
@@ -188,7 +194,7 @@ export const HOG_BRIGHT: BrushPreset = {
 export const FILBERT: BrushPreset = {
   ...HOG_BASE,
   finish: 0.38,
-  crumble: 0.4,
+  press: 0.35,
   id: 'filbert',
   name: 'Filbert',
   blurb: 'Rounded corners, softer hair. Tapered, blended edges.',
@@ -211,7 +217,7 @@ export const FILBERT: BrushPreset = {
 export const ROUND: BrushPreset = {
   ...HOG_BASE,
   finish: 0.36,
-  crumble: 0.35,
+  press: 0.3,
   id: 'round',
   name: 'Round',
   blurb: 'A pointed tip. Light pressure draws a line; press to open it up.',
@@ -239,7 +245,7 @@ export const ROUND: BrushPreset = {
 export const FAN: BrushPreset = {
   ...HOG_BASE,
   finish: 0.5,
-  crumble: 0.3,
+  press: 0.25,
   id: 'fan',
   name: 'Fan',
   blurb: 'Sparse hairs on a wide arc. Breaks paint into fine parallel marks.',
@@ -266,7 +272,7 @@ export const FAN: BrushPreset = {
 export const SABLE_FLAT: BrushPreset = {
   ...HOG_BASE,
   finish: 0.28,
-  crumble: 0.2,
+  press: 0.45,
   id: 'sable-flat',
   name: 'Sable Flat',
   blurb: 'Very soft, dense, fine hair. Smooth films and glazes, almost no ridges.',
@@ -297,7 +303,7 @@ export const SABLE_FLAT: BrushPreset = {
 export const PALETTE_KNIFE: BrushPreset = {
   ...HOG_BASE,
   finish: 0.12,
-  crumble: 0.08,
+  press: 0.9,
   id: 'palette-knife',
   name: 'Palette Knife',
   blurb: 'A steel edge. Spreads thick paint flat, scrapes wet paint away.',
@@ -328,7 +334,7 @@ export const PALETTE_KNIFE: BrushPreset = {
 export const DRY_BRUSH: BrushPreset = {
   ...HOG_BASE,
   finish: 0.6,
-  crumble: 0.7,
+  press: 0.1,
   id: 'dry-brush',
   name: 'Dry Brush',
   blurb: 'Stiff hair with almost no paint. Scumbles over the tops of the weave.',
@@ -357,7 +363,7 @@ export const DRY_BRUSH: BrushPreset = {
 export const RIGGER: BrushPreset = {
   ...HOG_BASE,
   finish: 0.3,
-  crumble: 0.15,
+  press: 0.2,
   id: 'rigger',
   name: 'Rigger',
   blurb: 'Very long, thin hair that holds a lot of paint. Lines, branches, rigging.',
@@ -388,7 +394,7 @@ export const RIGGER: BrushPreset = {
 export const BLENDER: BrushPreset = {
   ...HOG_BASE,
   finish: 0.3,
-  crumble: 0.25,
+  press: 0.5,
   id: 'blender',
   name: 'Blender',
   blurb: 'A clean, soft brush. Softens edges and fuses wet colours without adding paint.',
@@ -421,7 +427,7 @@ export const BLENDER: BrushPreset = {
 export const RAG: BrushPreset = {
   ...HOG_BASE,
   finish: 0.7,
-  crumble: 0.0,
+  press: 0.2,
   id: 'rag',
   name: 'Rag',
   blurb: 'A cotton rag. Wipes wet paint off and reveals the canvas; dry layers stay.',

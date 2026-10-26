@@ -19,18 +19,18 @@ export interface SimParams {
   /** Max substeps per frame. */
   maxSubstepsPerFrame: number;
   /** Enable individual passes (for the Lab). */
-  passes: { displace: boolean; mixwet: boolean; drying: boolean };
+  passes: { displace: boolean; paste: boolean; mixwet: boolean; drying: boolean };
 }
 
 export const DEFAULT_SIM_PARAMS: SimParams = {
   kCov: 4,
   scatterLen: 18,
-  grooveCap: 120,
+  grooveCap: 80,
   displaceGain: 0.8,
   mixGain: 0.15,
   wetTau: 1200,
   leveling: 0.12,
   spacing: 0.75,
   maxSubstepsPerFrame: 96,
-  passes: { displace: true, mixwet: true, drying: true },
+  passes: { displace: true, paste: true, mixwet: true, drying: true },
 };

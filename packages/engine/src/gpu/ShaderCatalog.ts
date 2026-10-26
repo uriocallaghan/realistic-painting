@@ -12,6 +12,7 @@ import render from '../shaders/render.wgsl?raw';
 import bristleLoad from '../shaders/bristle_load.wgsl?raw';
 import deposit from '../shaders/deposit.wgsl?raw';
 import displace from '../shaders/displace.wgsl?raw';
+import paste from '../shaders/paste.wgsl?raw';
 import mixwet from '../shaders/mixwet.wgsl?raw';
 import dry from '../shaders/dry.wgsl?raw';
 import merge from '../shaders/merge.wgsl?raw';
@@ -23,6 +24,7 @@ export type ShaderName =
   | 'bristle_load'
   | 'deposit'
   | 'displace'
+  | 'paste'
   | 'mixwet'
   | 'dry'
   | 'merge';
@@ -36,6 +38,7 @@ const sources: Record<string, string> = {
   bristle_load: bristleLoad,
   deposit,
   displace,
+  paste,
   mixwet,
   dry,
   merge,

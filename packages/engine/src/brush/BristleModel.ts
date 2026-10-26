@@ -533,7 +533,7 @@ export function stepLoad(
   const gap = under / (RIDE_K * own + RIDE_MIN_UM);
   const ride = gap / (1 + gap);
   // The hair lifts paint where it is; the wet film ahead only sets what it meets next.
-  const lift = Math.min(wetHeight, canvas.hereFilm ?? wetHeight);
+  const lift = Math.max(0, Math.min(wetHeight, canvas.hereFilm ?? wetHeight) - FILM_HOLD_UM);
   const lifted = preset.pickupRate * (1 + 2 * (1 - fill)) * lift * f * ds;
   // Only paint the tip carries can hold it up: an empty brush (blender, rag)
   // sinks into the film and lifts it the ordinary way.
@@ -580,6 +580,11 @@ export const HAIR_TRAVEL = 0.7;
 export const RIDE_K = 1.5;
 export const RIDE_MIN_UM = 4;
 export const SCRAPE_RATE = 0.75;
+/**
+ * Film the hairs cannot lift: paint held in the canvas tooth, µm. A clean brush or a rag drags wet paint
+ * around and wipes it thin, but always leaves a stain, never bare canvas.
+ */
+export const FILM_HOLD_UM = 10;
 
 /** Integral of the contact kernel over a footprint of radius r (matches splat_norm in common.wgsl). */
 export function splatArea(r: number): number {

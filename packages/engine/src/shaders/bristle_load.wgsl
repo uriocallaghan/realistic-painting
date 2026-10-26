@@ -38,6 +38,8 @@ const HAIR_TRAVEL: f32 = 0.7;
 const RIDE_K: f32 = 1.5;
 const RIDE_MIN_UM: f32 = 4.0;
 const SCRAPE_RATE: f32 = 0.75;
+// Film the hairs cannot lift out of the canvas tooth, µm (BristleModel FILM_HOLD_UM).
+const FILM_HOLD_UM: f32 = 10.0;
 
 @compute @workgroup_size(64, 1, 1)
 fn main(@builtin(global_invocation_id) gid: vec3u) {
@@ -125,7 +127,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     let gap = under / (RIDE_K * own + RIDE_MIN_UM);
     let ride = gap / (1.0 + gap);
     // The hair lifts paint where it is; the wet film ahead only sets what it meets next.
-    let lifted = pickupRate * (1.0 + 2.0 * (1.0 - fill)) * min(wetHeight, here) * force * ds;
+    let lifted = pickupRate * (1.0 + 2.0 * (1.0 - fill)) * max(0.0, min(wetHeight, here) - FILM_HOLD_UM) * force * ds;
     // Only paint the tip carries can hold it up: an empty brush (blender, rag)
     // sinks into the film and lifts it the ordinary way.
     let scraped = SCRAPE_RATE * ride * fill * under * force * ds;

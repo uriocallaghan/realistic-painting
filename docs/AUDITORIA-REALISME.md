@@ -337,38 +337,46 @@ Test nou al navegador amb GPU: dues pinzellades humides es creuen sobre una tela
 per sota d'1,4× el d'una sola pinzellada i la GPU i la CPU coincideixen (0,70 % de diferència mitjana). Paritat de la
 pinzellada de referència: 1,68 %.
 
-## Ronda 6 — impasto amb cos, grumolls i llum que el llegeix
+## Ronda 6 — l'impasto refet: pasta plàstica en lloc de bonys
 
-Referència: olis amb empast gruixut (fulles de trèvol amb toc de pinzell de porc, síndria sobre estovalles de quadres).
-En aquestes obres es veu el volum de cada toc, les crestes brillen, els solcs queden mats i la pasta fa grumolls petits
-que s'apilen. Amb el motor anterior, el mapa d'alçades ja tenia 60–180 µm, però el llum només llegia les estries d'1 px
-de cada pèl i la pinzellada es veia com un feix de fils.
+La primera versió d'aquesta ronda (grumolls de pasta amb soroll) feia un gra de greix: bonys rodons apilats. S'ha
+retirat de la pintura a l'oli; només el conserven les barres seques que de debò es desfan en molles (pastel a l'oli,
+cera, `crumble`). Al mapa d'alçades es veien les causes de fons de l'aspecte de "bonys":
 
-### Pasta amb grumolls
+1. **Cada feix de pèls dipositava un cordill separat.** Dins d'un toc, crestes de 570 µm al costat de solcs de 130 µm
+   cada 6–8 px, amb parets gairebé verticals. Sota el llum, fileres de perles i ombres fosques; a la tela, "espaguetis".
+2. **El toc nou copiava el relleu de la capa seca de sota** (alçada = relleu vell + nou): bonys sobre bonys.
+3. **El llum ressaltava cada bony com una gota** (reflexos per curvatura, purpurina del gra, oclusió dins la pintura).
 
-- **Grumolls de pasta.** Una capa gruixuda (de 12 a 80 µm) es trenca en petits grumolls de 2–6 px (0,3–1 mm), més
-  quan el pinzell s'està buidant. Cada pinzellada té el seu desplaçament en el camp de soroll, de manera que els
-  grumolls d'un toc nou queden a sobre dels de l'anterior en lloc d'alinear-s'hi. La mitjana és 1: es mou pintura,
-  no se n'afegeix.
-- **Cada eina té el seu grau** (`crumble`): porc 0,45, bright 0,5, filbert 0,4, rodó 0,35, ventall 0,3, sable 0,2,
-  espàtula 0,08 (aplana la pasta en plans), pinzell sec 0,7, drap 0.
-- **El pinzell toca les crestes de la pintura ferma.** Un pinzell poc carregat que passa per sobre d'un empast que ja
-  ha agafat cos diposita a les crestes i se salta els solcs: color trencat a sobre del relleu. La pintura humida (i el
-  front de la mateixa pinzellada) no aguanta les crestes, així que no hi compta.
+L'oli és una pasta plàstica (té llindar de fluència): quan el pinzell l'arrossega queda estirada en la direcció del
+moviment, el ventre del pinzell la pressiona en una làmina i els pèls només la pentinen. Mai no fa bonys rodons.
+
+### Model nou
+
+- **Pas de pasta** (`paste.wgsl`, nou, amb el bessó `CpuPipeline.paste`): sota el pinzell en moviment, el relleu humit
+  s'estira al llarg de la trajectòria (filtre gaussià de ±4 px en la direcció dels pèls) i es pressiona de través
+  segons l'eina (`press`: espàtula 0,9, sable 0,45, porc 0,3, pinzell sec 0,1). Treballa sobre la superfície total,
+  de manera que la pasta fresca omple les valls d'una capa seca en lloc de copiar-les. Només es mou la part humida.
+  On el pinzell gairebé no es mou (on es posa, on gira), aixafa la pasta en totes direccions i no deixa cap pila dreta.
+- **Pont de pasta entre pèls:** un pèl carregat diposita una gota de pasta 1,6 vegades més ampla que ell mateix, i
+  les gotes veïnes s'uneixen en una pel·lícula contínua. Quan el pinzell es buida, la gota es fa estreta i el traç es
+  trenca en fils (pinzell sec).
+- **Solcs dels pèls** limitats a 80 µm (abans 120).
+- **Pinzell sec sobre crestes** només quan el pinzell està gairebé buit: un pinzell carregat omple els solcs.
+- **Residu que no es pot aixecar** (10 µm): el difuminador i el drap arrosseguen i aprimen la pintura humida, però
+  sempre deixen una taca, mai tela neta. Abans, tres passades del difuminador deixaven la tela nua.
 
 ### Llum
 
-- **Normals a dues escales.** Les estries dels pèls (×0,65) i el cos de la pinzellada, amb pendents a 3 i 6 px (×1,4).
-  Les espatlles d'un toc, la paret on s'atura l'espàtula i la cúpula d'un toc curt es veuen com a volum.
-- **Curvatura.** Sobre les crestes convexes, la tensió superficial deixa l'oli llis: rugositat −30 % i reflex +35 %.
-  Als solcs s'hi diposita el pigment: rugositat +40 % i reflex −45 %.
-- **Llum que s'escampa dins la pasta.** El *wrap* passa de 0,2 a 0,4 en empastos de 40–250 µm: l'empast es veu com
-  una massa il·luminada i no com una closca de plàstic.
-
-Tot està replicat al bessó CPU. Hi ha 85 tests unitaris i visuals, i els tests de GPU a Chrome (Metal) inclouen la
-paritat GPU↔CPU.
+- Normals a dues escales: estries (×0,75, més Sobel perquè un píxel aïllat no faci gra) i cos de la pinzellada a
+  3 i 6 px (×1,0).
+- Fora els reflexos per curvatura (gotes brillants a cada bony). El gra de rugositat passa de 35 % a 12 %
+  (purpurina), i l'oclusió dins la pintura passa del 55 % al 35 %.
+- La llum s'escampa més dins la pasta gruixuda (_wrap_ de 0,2 a 0,4 entre 40 i 250 µm).
 
 ### Pendent
 
-- L'ondulació residual per lot de l'espàtula (barres paral·leles a la fulla) es veu una mica més amb les normals de cos.
-- Els solcs dels pèls encara poden arribar gairebé a la tela i deixar veure la capa de sota com una veladura fosca.
+- L'espàtula fa una "safata": vora alçada, centre enfonsat i barres a cada lot. Ve del model de la fulla, no del pas
+  de pasta, i ja hi era abans.
+- Un pinzell que comença sobre un toc humit d'un altre color hi deixa una taca fosca on es posa (pinzell brut
+  concentrat on s'amunteguen els pèls).

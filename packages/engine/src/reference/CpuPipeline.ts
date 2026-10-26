@@ -16,6 +16,7 @@ import {
   contactOverlap,
   HAIR_TRAVEL,
   MAX_FILM_UM,
+  FILM_HOLD_UM,
   splatArea,
   initialBristleState,
   stepLoad,
@@ -42,11 +43,14 @@ import { DEFAULT_GROUND } from '@linseed/schema';
 const TAU = Math.PI * 2;
 /** deposit.wgsl LEVEL_UNDER_BRUSH */
 const LEVEL_UNDER_BRUSH = 0.55;
-// deposit.wgsl paste crumbs and relief-riding gate.
+// deposit.wgsl crumbs of dry sticks and relief-riding gate.
 const CRUMB_FILM_UM: [number, number] = [12, 80];
 const RELIEF_REF_UM = 90;
-// render.wgsl CREST_REF
-const CREST_REF = 0.35;
+// paste.wgsl SHEAR, REACH
+const PASTE_SHEAR = 0.8;
+const PASTE_REACH = 4;
+// deposit.wgsl PASTE_SPREAD
+const PASTE_SPREAD = 1.6;
 const fract = (x: number) => x - Math.floor(x);
 /** WGSL round(): halves go to the even neighbour. */
 const roundEven = (x: number) => {
@@ -427,14 +431,14 @@ export class CpuPipeline {
     const H = this.height;
     const Q = this.phys;
     this.levelUnderBrush(g, count);
-    // deposit.wgsl crumb / film_relief (relief reads the snapshot levelUnderBrush took)
+    // deposit.wgsl crumb (dry sticks only), dry_grain, film_relief (relief reads the snapshot levelUnderBrush took)
     const [cox, coy] = this.crumbOffset;
     const crumb = (px: number, py: number, film: number, fill: number) => {
       const qx = px + 0.5 + cox,
         qy = py + 0.5 + coy;
       const n = 0.6 * vnoise(qx / 2.3, qy / 2.3) + 0.4 * vnoise(qx / 5.7 + 31.7, qy / 5.7 + 11.3);
       const a =
-        preset.crumble *
+        (preset.crumble ?? 0) *
         smoothstep(CRUMB_FILM_UM[0], CRUMB_FILM_UM[1], film) *
         (0.6 + 0.4 * (1 - fill));
       return Math.max(0, 1 + a * (2 * smoothstep(0.3, 0.7, n) - 1));
@@ -475,35 +479,43 @@ export class CpuPipeline {
       const bhide = sout[s * 8 + 6]!;
       const fill = sout[s * 8 + 7]!;
       const norm = splatNorm(r);
-      const x0 = Math.max(0, Math.floor(x - r));
-      const x1 = Math.min(this.w - 1, Math.ceil(x + r));
-      const y0 = Math.max(0, Math.floor(y - r));
-      const y1 = Math.min(this.h - 1, Math.ceil(y + r));
+      // deposit.wgsl paste_radius: the bead of paste a loaded hair drags
+      const pasty = 1 - clamp01(Math.abs(preset.tooth) * 4);
+      const rp = r * mix(1, PASTE_SPREAD, smoothstep(0.3, 0.9, fill) * pasty);
+      const normP = splatNorm(rp);
+      const x0 = Math.max(0, Math.floor(x - rp));
+      const x1 = Math.min(this.w - 1, Math.ceil(x + rp));
+      const y0 = Math.max(0, Math.floor(y - rp));
+      const y1 = Math.min(this.h - 1, Math.ceil(y + rp));
       for (let py = y0; py <= y1; py++) {
         for (let px = x0; px <= x1; px++) {
           const dx = px + 0.5 - x;
           const dy = py + 0.5 - y;
-          const t = (dx * dx + dy * dy) / (r * r);
-          if (t >= 1) continue;
+          const dd = dx * dx + dy * dy;
+          if (dd >= rp * rp) continue;
+          const t = dd / (r * r);
+          const hair = t < 1;
           const q = py * this.w + px;
-          const w = splatKernel(t) / norm;
+          const w = hair ? splatKernel(t) / norm : 0;
+          const wp = splatKernel(dd / (rp * rp)) / normP;
           let h = H[q]!;
           let cov = P[q * 4 + 3]!;
           const pick = pick0 * w;
           if (pick > 0) {
-            h = Math.max(0, h - pick);
+            h = Math.max(Math.min(h, FILM_HOLD_UM), h - pick);
             cov = Math.min(cov, 1 - Math.exp(-h / kCov));
           }
           const burial = clamp01(h / (2 * this.reliefUm + 1));
           const surfaceTop =
             mix(this.substrate[q * 4]!, 0.5, 0.7 * dryness) * (1 - burial) +
-            (0.5 + filmRelief(px, py)) * burial +
+            (0.5 + filmRelief(px, py) * Math.max(1 - smoothstep(0.2, 0.55, fill), dryness)) *
+              burial +
             dryGrain(px, py);
           const thr = 1.1 - 1.3 * fill + dryness * (0.85 - 0.75 * force) + Math.min(tooth, 0) * 0.8;
           const band = (0.15 + 0.08 * Math.max(r - 1, 0)) * (1 + 2 * burial) * (1 + 0.4 * dryness);
           const gate = smoothstep(thr - band, thr + band, surfaceTop);
           const dep = Math.min(
-            dep0 * w * gate * crumb(px, py, h, fill),
+            dep0 * wp * gate * crumb(px, py, h, fill),
             Math.max(0, MAX_FILM_UM - h),
           );
           if (dep > 0) {
@@ -538,7 +550,7 @@ export class CpuPipeline {
             Q[q * 4 + 2] = mix(Q[q * 4 + 2]!, preset.finish, dep / Math.max(h, 1e-4));
             Q[q * 4 + 3] = (filmHiding * hOld + bhide * dep) / Math.max(h, 1e-4);
           }
-          if (h > 0.5 && Q[q * 4]! > 0.02) {
+          if (hair && h > 0.5 && Q[q * 4]! > 0.02) {
             const gk = grooveK * force * Q[q * 4]! * Math.min(h, grooveCap);
             h = Math.max(0, h - gk * grooveKernel(t));
           }
@@ -549,6 +561,7 @@ export class CpuPipeline {
     }
 
     if (this.params.passes.displace) this.displace(g, count, dt, steps.length);
+    if (this.params.passes.paste) this.paste(g, count, preset);
     if (this.params.passes.mixwet) this.mixwet(g, count);
   }
 
@@ -569,7 +582,8 @@ export class CpuPipeline {
       const o = s * SPLAT_FLOATS;
       const x = g[o]!;
       const y = g[o + 1]!;
-      const r = g[o + 2]!;
+      // The widest paste bead (deposit.wgsl fmax).
+      const r = g[o + 2]! * PASTE_SPREAD;
       const f = Math.min(g[o + 3]!, 1.5);
       const x0 = Math.max(0, Math.floor(x - r));
       const x1 = Math.min(w - 1, Math.ceil(x + r));
@@ -620,6 +634,94 @@ export class CpuPipeline {
 
   private mobile(q: number, Q: Float32Array): number {
     return clamp01(Q[q * 4]! * (1 - Q[q * 4 + 1]!));
+  }
+
+  /* ---- paste.wgsl -------------------------------------------------- */
+  private paste(g: Float32Array, count: number, preset: BrushPreset): void {
+    const { w, h } = this;
+    const vx = this.velX,
+      vy = this.velY,
+      vw = this.velW;
+    vx.fill(0);
+    vy.fill(0);
+    vw.fill(0);
+    let bx0 = w,
+      by0 = h,
+      bx1 = 0,
+      by1 = 0;
+    for (let s = 0; s < count; s++) {
+      const o = s * SPLAT_FLOATS;
+      const x = g[o]!;
+      const y = g[o + 1]!;
+      const r = g[o + 2]! * 1.6;
+      const f = Math.min(g[o + 3]!, 1.5);
+      const x0 = Math.max(0, Math.floor(x - r));
+      const x1 = Math.min(w - 1, Math.ceil(x + r));
+      const y0 = Math.max(0, Math.floor(y - r));
+      const y1 = Math.min(h - 1, Math.ceil(y + r));
+      bx0 = Math.min(bx0, x0);
+      by0 = Math.min(by0, y0);
+      bx1 = Math.max(bx1, x1);
+      by1 = Math.max(by1, y1);
+      for (let py = y0; py <= y1; py++)
+        for (let px = x0; px <= x1; px++) {
+          const dx = px + 0.5 - x;
+          const dy = py + 0.5 - y;
+          const t = (dx * dx + dy * dy) / (r * r);
+          if (t >= 1) continue;
+          const wk = splatKernel(t) * f;
+          const q = py * w + px;
+          vx[q]! += g[o + 4]! * wk;
+          vy[q]! += g[o + 5]! * wk;
+          vw[q]! += wk;
+        }
+    }
+    if (bx1 < bx0) return;
+    this.snapshot();
+    const sH = this.sHeight,
+      sQ = this.sPhys;
+    const plastic = (wet: number) => clamp01(wet * 2.5);
+    const at = (x: number, y: number) =>
+      Math.min(h - 1, Math.max(0, y)) * w + Math.min(w - 1, Math.max(0, x));
+    const sigma = PASTE_REACH * 0.5;
+    for (let py = by0; py <= by1; py++)
+      for (let px = bx0; px <= bx1; px++) {
+        const q = py * w + px;
+        const ws = vw[q]!;
+        if (ws < 1e-4) continue;
+        const mx = vx[q]! / ws,
+          my = vy[q]! / ws;
+        const speed = Math.hypot(mx, my);
+        const still = speed < 1;
+        const hq = sH[q]!;
+        const mob = plastic(sQ[q * 4]!);
+        if (mob < 1e-3 || hq < 0.1) continue;
+        const dx = still ? 1 : mx / speed,
+          dy = still ? 0 : my / speed;
+        const lineMean = (ux: number, uy: number) => {
+          let sum = 0,
+            wsum = 0;
+          for (let k = -PASTE_REACH; k <= PASTE_REACH; k++) {
+            const qq = at(px + roundEven(ux * k), py + roundEven(uy * k));
+            const wk = Math.exp((-0.5 * k * k) / (sigma * sigma)) * plastic(sQ[qq * 4]!);
+            sum += sH[qq]! * wk;
+            wsum += wk;
+          }
+          return wsum < 1e-4 ? hq : sum / wsum;
+        };
+        const along = lineMean(dx, dy);
+        const across = lineMean(-dy, dx);
+        const contact = clamp01(ws) * mob;
+        const press = (preset.press ?? 0) * contact;
+        const shear = still ? press : PASTE_SHEAR * contact;
+        const top = mix(mix(hq, along, shear), across, press * (1 - shear * 0.5));
+        const hDry = hq * (1 - sQ[q * 4]!);
+        const hn = Math.max(top, hDry);
+        const wet = clamp01((hn - hDry) / Math.max(hn, 1e-4));
+        this.height[q] = hn;
+        this.phys[q * 4] = wet;
+        this.phys[q * 4 + 1] = mix(0.92, 0.28, wet);
+      }
   }
 
   /* ---- displace.wgsl ------------------------------------------------ */
@@ -864,8 +966,8 @@ export class CpuPipeline {
         const b3y = (H(0, 3) - H(0, -3)) / (6 * pitch);
         const b6x = (H(6, 0) - H(-6, 0)) / (12 * pitch);
         const b6y = (H(0, 6) - H(0, -6)) / (12 * pitch);
-        const dx = mix(sdx, (h21 - h01) / (2 * pitch), 0.65) * 0.65 + (0.6 * b3x + 0.4 * b6x) * 1.4;
-        const dy = mix(sdy, (h12 - h10) / (2 * pitch), 0.65) * 0.65 + (0.6 * b3y + 0.4 * b6y) * 1.4;
+        const dx = mix(sdx, (h21 - h01) / (2 * pitch), 0.4) * 0.75 + (0.6 * b3x + 0.4 * b6x) * 1.0;
+        const dy = mix(sdy, (h12 - h10) / (2 * pitch), 0.4) * 0.75 + (0.6 * b3y + 0.4 * b6y) * 1.0;
         const len = Math.hypot(dx, dy, 1);
         let occ = 0;
         for (let d = 0; d < 8; d++) {
@@ -963,19 +1065,6 @@ export class CpuPipeline {
       const lin = ground.map((c) => c * (0.9 + 0.1 * subB) * (0.94 + 0.06 * subR));
       const hgt = this.height[q]!;
       const cov = clamp01(P[q * 4 + 3]!);
-      // render.wgsl curvature (2 px Laplacian of the visual relief)
-      const qx = q % this.w,
-        qy = Math.floor(q / this.w);
-      const hAt = (x: number, y: number) =>
-        this.height[
-          Math.min(this.h - 1, Math.max(0, y)) * this.w + Math.min(this.w - 1, Math.max(0, x))
-        ]!;
-      const lapH =
-        ((hAt(qx + 2, qy) + hAt(qx - 2, qy) + hAt(qx, qy + 2) + hAt(qx, qy - 2) - 4 * hgt) *
-          hScale) /
-        (4 * this.pxPitch);
-      const crest = smoothstep(0, CREST_REF, -lapH) * cov;
-      const hollow = smoothstep(0, CREST_REF, lapH) * cov;
       const opacity =
         1 -
         Math.exp((-hgt * Math.max(Q[q * 4 + 3]!, 0.2)) / Math.max(this.params.scatterLen, 1e-3));
@@ -990,7 +1079,7 @@ export class CpuPipeline {
         ny = S[q * 4 + 1]!;
       const nz = Math.sqrt(Math.max(0, 1 - nx * nx - ny * ny));
       const aoRaw = clamp01(1 - (1 - S[q * 4 + 2]!) * aoK);
-      const ao = mix(aoRaw, 1 - (1 - aoRaw) * 0.55, cov);
+      const ao = mix(aoRaw, 1 - (1 - aoRaw) * 0.35, cov);
       let r = 0,
         g = 0,
         b = 0;
@@ -1020,12 +1109,10 @@ export class CpuPipeline {
         const roughPaint =
           Math.min(1, Math.max(0.03, finish)) *
           mix(1, 0.6, wet) *
-          (1 + 0.35 * grain) *
-          (1.3 - 0.3 * gloss) *
-          (1 - 0.3 * crest) *
-          (1 + 0.4 * hollow);
+          (1 + 0.12 * grain) *
+          (1.3 - 0.3 * gloss);
         const rough = Math.min(1, Math.max(0.05, mix(0.85, roughPaint, cov)));
-        const specK = (gloss * cov + (1 - cov)) * (1 + 0.35 * crest) * (1 - 0.45 * hollow);
+        const specK = gloss * cov + (1 - cov);
         const f0 = mix(0.02, mix(0.03, 0.045, wet), cov);
         const wrapK = cov * (0.2 + 0.2 * smoothstep(40, 250, hgt));
         const flatIrr = i0 * wrapNl(lz, wrapK) + i1 * wrapNl(fz, wrapK) + 0.33;
@@ -1079,15 +1166,7 @@ export class CpuPipeline {
           ry = 2 * nz * ny,
           rz = 2 * nz * nz - 1;
         const fres = f0 + (1 - f0) * Math.pow(1 - Math.max(nz, 1e-3), 5);
-        const specEnv =
-          fres *
-          studioEnv(rx, ry, rz, rough) *
-          i0 *
-          mix(0.35, 1, ao) *
-          cov *
-          gloss *
-          (1 + 0.35 * crest) *
-          (1 - 0.45 * hollow);
+        const specEnv = fres * studioEnv(rx, ry, rz, rough) * i0 * mix(0.35, 1, ao) * cov * gloss;
         const c = alb.map(
           (al) =>
             (al * amb +
