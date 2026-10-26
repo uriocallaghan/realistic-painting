@@ -15,6 +15,7 @@ import type { BrushLoad } from '@linseed/schema';
 import { PointerCapture } from '../input/PointerCapture';
 import { TopBar } from './TopBar';
 import { Dock, type InspectorKind } from './Dock';
+import { PaletteBox } from './PaletteBox';
 import { Inspector } from './Inspector';
 import { ToolBox } from './ToolBox';
 import { Rail } from './Rail';
@@ -775,14 +776,19 @@ export function Studio({
           onClose={() => setEditing(null)}
         />
       )}
-      {inspector && inspector !== 'brush' && (
+      {inspector === 'palettes' && (
+        <PaletteBox
+          palette={palette}
+          palettes={palettes}
+          onPick={setPalette}
+          onClose={() => setInspector(null)}
+        />
+      )}
+      {inspector && inspector !== 'brush' && inspector !== 'palettes' && (
         <Inspector
           kind={inspector}
           brush={brush}
-          palette={palette}
-          palettes={palettes}
           setBrush={setBrush}
-          setPalette={setPalette}
           onMix={() => setMix(true)}
           engine={engine}
           onNewCanvas={onNewCanvas}

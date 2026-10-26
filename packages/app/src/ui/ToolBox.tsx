@@ -49,7 +49,7 @@ const RISE = 24; // how far the picked tool comes up
 const PILL_H = 36;
 
 /** The dock's box on screen, kept current as it resizes or the window turns. */
-function useDockRect() {
+export function useDockRect() {
   const [rect, setRect] = useState<DOMRect | null>(null);
   useLayoutEffect(() => {
     const dock = document.querySelector<HTMLElement>('[data-testid="dock"]');

@@ -1,4 +1,4 @@
-import type { Engine, Palette } from '@linseed/engine';
+import type { Engine } from '@linseed/engine';
 import { paletteOfPigment, pigmentById, pigmentHex } from '@linseed/engine';
 import type { BrushState } from './Studio';
 import type { InspectorKind } from './Dock';
@@ -17,21 +17,16 @@ function colourLabel(id: string): string {
 
 const TITLES: Record<SheetKind, [string, string]> = {
   paint: ['Paint on the brush', 'Two colours stay separate on the hairs and mix on the canvas.'],
-  palettes: ['Palettes', ''],
   light: ['Canvas & light', 'The sheet you paint on and the lamp you see it by.'],
 };
 
-/** The tool picker is not a sheet: see ToolBox. */
-type SheetKind = Exclude<InspectorKind, 'brush'>;
+/** The tool and palette pickers are not sheets: see ToolBox and PaletteBox. */
+type SheetKind = Exclude<InspectorKind, 'brush' | 'palettes'>;
 
 export function Inspector(p: {
   kind: SheetKind;
   brush: BrushState;
-  palette: Palette;
-  /** Every palette, with the painter's own colours in place. */
-  palettes: readonly Palette[];
   setBrush: (f: (b: BrushState) => BrushState) => void;
-  setPalette: (id: string) => void;
   onMix: () => void;
   engine: Engine;
   onNewCanvas: (f: CanvasFormat) => void;
@@ -42,7 +37,7 @@ export function Inspector(p: {
   const sec = brush.load.secondary ? pigmentById(brush.load.secondary) : null;
   return (
     <div
-      className={`sheet ${kind === 'palettes' ? 'wide' : kind === 'light' ? 'side' : ''}`}
+      className={`sheet ${kind === 'light' ? 'side' : ''}`}
       data-testid={`inspector-${kind}`}
       role="dialog"
       aria-label={TITLES[kind][0]}
@@ -123,45 +118,6 @@ export function Inspector(p: {
               onChange={(v) => setBrush((b) => ({ ...b, load: { ...b.load, wetness: v } }))}
             />
           </>
-        )}
-
-        {kind === 'palettes' && (
-          <div className="palettes" data-testid="palette-picker">
-            {p.palettes.map((pal) => {
-              const on = pal.id === p.palette.id;
-              return (
-                <button
-                  key={pal.id}
-                  className="palcard"
-                  aria-pressed={on}
-                  aria-label={pal.name}
-                  data-testid={`palette-${pal.id}`}
-                  onClick={() => {
-                    p.setPalette(pal.id);
-                    p.onClose();
-                  }}
-                >
-                  <span className="meta">
-                    <span className="name">{pal.name}</span>
-                    {on && (
-                      <span className="check">
-                        <Icons.check />
-                      </span>
-                    )}
-                  </span>
-                  <span
-                    className="chips"
-                    aria-hidden="true"
-                    style={{ '--n': pal.pigments.length } as React.CSSProperties}
-                  >
-                    {pal.pigments.map((pig, i) => (
-                      <i key={i} style={{ background: pigmentHex(pig) }} />
-                    ))}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
         )}
 
         {kind === 'light' && <SurfacePanel engine={engine} onNewCanvas={p.onNewCanvas} />}

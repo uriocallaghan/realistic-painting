@@ -17,11 +17,16 @@ const channels = (hex: string) => {
 };
 
 describe('palettes', () => {
-  it('has the studio palette plus the eight reference palettes, each with its own name', () => {
-    expect(PALETTES).toHaveLength(9);
+  it('has the studio palette plus the reference palettes, each with its own name', () => {
+    expect(PALETTES).toHaveLength(45);
     const names = PALETTES.map((p) => p.name);
     expect(new Set(names).size).toBe(names.length);
-    expect(PALETTE_SOURCES.map((s) => s.hex.length)).toEqual([12, 9, 9, 10, 4, 6, 7, 6]);
+    // The first eight keep their colours, so older paintings still find them.
+    expect(PALETTE_SOURCES.slice(0, 8).map((s) => s.hex.length)).toEqual([
+      12, 9, 9, 10, 4, 6, 7, 6,
+    ]);
+    // Every palette fits the dock.
+    for (const s of PALETTE_SOURCES) expect(s.hex.length).toBeLessThanOrEqual(12);
   });
 
   it('gives every pigment a unique, stable id that resolves back to its palette', () => {

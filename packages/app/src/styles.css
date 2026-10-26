@@ -924,6 +924,86 @@ input[type='range']::-moz-range-thumb {
   color: #b4b4b4;
 }
 
+/* Palette picker: a tray out of the dock, every palette a strip of its colours. */
+.palbox {
+  /* Under the dock, which covers the tray's lower edge. */
+  position: fixed;
+  z-index: 18;
+  max-height: min(56vh, 480px);
+  display: flex;
+  flex-direction: column;
+  border-radius: 24px 24px 0 0;
+  /* Opaque: the strips are judged against a quiet ground, not the painting. */
+  background: #0e0e0e;
+  box-shadow:
+    var(--shadow),
+    inset 0 0 0 1px var(--hairline);
+  animation: rise var(--t-slow) var(--out) both;
+}
+.pb-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 6px 10px;
+  padding: 14px 14px 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+}
+.pb-grid::-webkit-scrollbar {
+  display: none;
+}
+.pb-pal {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 6px;
+  border-radius: 16px;
+  text-align: left;
+  transition: background var(--t-fast);
+}
+.pb-strip {
+  display: flex;
+  height: 30px;
+  border-radius: 10px;
+  overflow: hidden;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08);
+  transition: transform var(--t-med) var(--spring);
+}
+.pb-strip i {
+  flex: 1;
+}
+.pb-name {
+  padding-left: 2px;
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: -0.005em;
+  color: var(--text-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.pb-pal[aria-selected='true'] {
+  background: var(--fill-2);
+}
+.pb-pal[aria-selected='true'] .pb-name {
+  color: var(--text);
+}
+@media (hover: hover) {
+  .pb-pal:hover {
+    background: var(--fill);
+  }
+  .pb-pal:hover .pb-name {
+    color: var(--text);
+  }
+}
+.pb-pal:active .pb-strip {
+  transform: scale(0.97);
+}
+.pb-pal:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: -2px;
+}
+
 /* Dock tool button: the tool in hand, laid on its side. */
 .tool.brushbtn {
   position: relative;
@@ -949,87 +1029,6 @@ input[type='range']::-moz-range-thumb {
 }
 .dock .colours[data-inactive='true'] .swatches {
   opacity: 0.4;
-}
-
-/* Palette cards: a name and every colour as a square chip, one row each. */
-.palettes {
-  display: grid;
-  gap: 6px;
-}
-.sheet.wide {
-  width: min(720px, calc(100vw - 2 * var(--gap) - var(--sal) - var(--sar)));
-}
-@media (min-width: 721px) {
-  .sheet.wide .palettes {
-    grid-template-columns: 1fr 1fr;
-  }
-}
-.palcard {
-  display: block;
-  width: 100%;
-  text-align: left;
-  padding: 10px 12px 12px;
-  border-radius: var(--r-tile);
-  background: var(--fill);
-  transition:
-    background var(--t-fast),
-    transform var(--t-med) var(--spring),
-    box-shadow var(--t-med) var(--out);
-}
-.palcard:active {
-  transform: scale(0.98);
-}
-@media (hover: hover) {
-  .palcard:hover {
-    background: var(--fill-2);
-  }
-}
-.palcard[aria-pressed='true'] {
-  box-shadow: inset 0 0 0 2px #fff;
-  background: var(--fill-2);
-}
-.palcard .meta {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  height: 20px;
-  margin: 0 2px 8px;
-}
-.palcard .name {
-  font-weight: 500;
-  font-size: 14px;
-  letter-spacing: -0.015em;
-}
-.palcard .check {
-  margin-left: auto;
-  width: 20px;
-  height: 20px;
-  border-radius: 50%;
-  background: #fff;
-  color: #000;
-  display: grid;
-  place-items: center;
-  animation: fade var(--t-fast) both;
-}
-.palcard .check svg {
-  width: 13px;
-  height: 13px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 2.4;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-/* Square chips; the row shrinks them to fit a long palette, never wraps. */
-.palcard .chips {
-  display: grid;
-  grid-template-columns: repeat(var(--n), minmax(0, 24px));
-  gap: 3px;
-}
-.palcard .chips i {
-  aspect-ratio: 1;
-  border-radius: 6px;
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.12);
 }
 
 /* Colour picker: opens over the dock when the loaded colour is tapped again. */
@@ -1723,9 +1722,6 @@ input[type='range']::-moz-range-thumb {
     border-radius: 3px;
     background: var(--fill-3);
     flex: none;
-  }
-  .sheet.wide {
-    width: auto;
   }
   .sheet.side {
     top: auto;
