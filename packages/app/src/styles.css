@@ -1061,13 +1061,13 @@ input[type='range']::-moz-range-thumb {
 
 /* Colour picker: opens over the dock when the loaded colour is tapped again. */
 .sheet.picker {
-  width: min(360px, calc(100vw - 2 * var(--gap) - var(--sal) - var(--sar)));
+  width: min(272px, calc(100vw - 2 * var(--gap) - var(--sal) - var(--sar)));
 }
 .picker .body {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 14px;
-  padding-top: 8px;
+  gap: 10px;
+  padding: 10px;
 }
 .picker .sv,
 .picker .huetrack {
@@ -1077,40 +1077,40 @@ input[type='range']::-moz-range-thumb {
   outline: none;
 }
 .picker .sv {
-  height: 188px;
+  height: 150px;
   border-radius: var(--r-tile);
   background:
     linear-gradient(to top, #000, transparent), linear-gradient(to right, #fff, var(--hue));
   box-shadow: inset 0 0 0 1px var(--hairline);
 }
 .picker .huetrack {
-  height: 28px;
-  margin: 0 14px;
+  height: 22px;
+  margin: 0 11px;
   cursor: ew-resize;
 }
 /* The rainbow runs under the thumb's full travel, so it overhangs by a radius. */
 .picker .huetrack::before {
   content: '';
   position: absolute;
-  inset: 0 -14px;
+  inset: 0 -11px;
   border-radius: var(--r-pill);
   background: linear-gradient(
     to right,
-    #f00 calc(0% + 14px),
+    #f00 calc(0% + 11px),
     #ff0,
     #0f0,
     #0ff,
     #00f,
     #f0f,
-    #f00 calc(100% - 14px)
+    #f00 calc(100% - 11px)
   );
   box-shadow: inset 0 0 0 1px var(--hairline);
 }
 .picker .thumb {
   position: absolute;
-  width: 28px;
-  height: 28px;
-  margin: -14px 0 0 -14px;
+  width: 22px;
+  height: 22px;
+  margin: -11px 0 0 -11px;
   border-radius: 50%;
   box-shadow:
     0 0 0 3px #fff,
@@ -1134,13 +1134,22 @@ input[type='range']::-moz-range-thumb {
 .pickrow {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
+  --control: 36px;
+}
+.pickrow .btn.label:not(.icon) {
+  padding: 0 12px;
+  font-size: 13px;
+}
+.pickrow .btn svg {
+  width: 17px;
+  height: 17px;
 }
 /* Before | after, as one pill. */
 .compare {
   flex: none;
   display: flex;
-  width: 72px;
+  width: 44px;
   height: var(--control);
   border-radius: var(--r-pill);
   overflow: hidden;
@@ -1157,7 +1166,7 @@ input[type='range']::-moz-range-thumb {
   align-items: center;
   gap: 2px;
   height: var(--control);
-  padding: 0 16px;
+  padding: 0 10px;
   border-radius: var(--r-pill);
   background: var(--fill);
   font-family: var(--mono);

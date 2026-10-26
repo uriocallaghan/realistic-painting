@@ -768,7 +768,6 @@ export function Studio({
       {editing !== null && palette.pigments[editing] && (
         <ColourPicker
           key={`${palette.id}-${editing}`}
-          title={`${palette.name} · ${editing + 1}`}
           value={pigmentHex(palette.pigments[editing]!)}
           original={pigmentHex(paletteById(palette.id).pigments[editing]!)}
           onChange={(hex) => setSlotColour(editing, hex)}

@@ -71,7 +71,6 @@ function useDrag(onMove: (x: number, y: number) => void) {
  * track, the hex code, and the original colour beside the new one.
  */
 export function ColourPicker(p: {
-  title: string;
   value: string;
   original: string;
   onChange: (hex: string) => void;
@@ -110,14 +109,6 @@ export function ColourPicker(p: {
 
   return (
     <div className="sheet picker" role="dialog" aria-label="Colour" data-testid="colour-picker">
-      <header>
-        <div className="t">
-          <h3>{p.title}</h3>
-        </div>
-        <button className="btn icon label" onClick={p.onClose} aria-label="Close">
-          <Icons.close />
-        </button>
-      </header>
       <div className="body">
         <div
           className="sv"
@@ -197,6 +188,9 @@ export function ColourPicker(p: {
             data-testid="picker-reset"
           >
             Original
+          </button>
+          <button className="btn icon label" onClick={p.onClose} aria-label="Close">
+            <Icons.close />
           </button>
         </div>
       </div>
