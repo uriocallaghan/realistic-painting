@@ -12,6 +12,8 @@ export function TopBar(p: {
   onExport: () => void;
   onDry: () => void;
   onMenu: () => void;
+  lightOpen: boolean;
+  onLight: () => void;
 }) {
   return (
     <div className="topbar" data-testid="topbar">
@@ -72,6 +74,17 @@ export function TopBar(p: {
           data-testid="export"
         >
           <Icons.export />
+        </button>
+        <span className="divider" />
+        <button
+          className="btn icon"
+          onClick={p.onLight}
+          aria-pressed={p.lightOpen}
+          aria-label="Canvas and light"
+          title="Canvas & light: texture, ground, lamp, relief"
+          data-testid="surface-button"
+        >
+          <Icons.surface />
         </button>
       </div>
     </div>

@@ -1,6 +1,6 @@
 import { useRef } from 'react';
 import type { BrushPreset, Palette } from '@linseed/engine';
-import { pigmentById, pigmentHex } from '@linseed/engine';
+import { pigmentHex } from '@linseed/engine';
 import type { BrushState } from './Studio';
 import { Icons } from './icons';
 import { ToolIcon } from './ToolBox';
@@ -69,8 +69,7 @@ export function Dock(p: {
   onMix: () => void;
 }) {
   const { brush, palette } = p;
-  const prim = pigmentHex(pigmentById(brush.load.primary));
-  const sec = brush.load.secondary ? pigmentHex(pigmentById(brush.load.secondary)) : null;
+  const hasSecond = brush.load.secondary !== null;
   return (
     <div className="dock glass" data-testid="dock">
       <button
@@ -82,18 +81,6 @@ export function Dock(p: {
         data-testid="brush-tool"
       >
         <ToolIcon id={p.preset.id} />
-      </button>
-      <button
-        className="tool compact"
-        aria-pressed={p.active === 'paint'}
-        onClick={() => p.onPick('paint')}
-        aria-label="Paint on the brush"
-        data-testid="pigments"
-      >
-        <span
-          className={`loaded ${sec ? 'dual' : ''}`}
-          style={sec ? ({ '--a': prim, '--b': sec } as React.CSSProperties) : { background: prim }}
-        />
       </button>
       <div className="sep" />
       <div className="colours" data-inactive={!p.preset.loadsPaint}>
@@ -122,10 +109,15 @@ export function Dock(p: {
         </div>
         <button
           className="mix"
-          aria-pressed={p.mix}
-          onClick={p.onMix}
-          aria-label="Add a second colour"
-          title="Second colour: tap +, then a colour (or long-press a colour)"
+          aria-pressed={p.mix || p.active === 'paint'}
+          // With two colours loaded, + opens their balance and wetness instead.
+          onClick={hasSecond && !p.mix ? () => p.onPick('paint') : p.onMix}
+          aria-label={hasSecond ? 'Two colours on the brush' : 'Add a second colour'}
+          title={
+            hasSecond
+              ? 'Two colours: balance, wetness, remove'
+              : 'Second colour: tap +, then a colour (or long-press a colour)'
+          }
           data-testid="mix"
         >
           <Icons.plus />
@@ -140,22 +132,8 @@ export function Dock(p: {
         title={palette.name}
         data-testid="palette-button"
       >
-        <span className="mini" aria-hidden="true">
-          {palette.pigments.slice(0, 6).map((pig, i) => (
-            <i key={i} style={{ background: pigmentHex(pig) }} />
-          ))}
-        </span>
-      </button>
-      <button
-        className="tool compact"
-        aria-pressed={p.active === 'light'}
-        onClick={() => p.onPick('light')}
-        aria-label="Canvas and light"
-        title="Canvas & light: texture, ground, lamp, relief"
-        data-testid="surface-button"
-      >
         <span className="ic">
-          <Icons.surface />
+          <Icons.palette />
         </span>
       </button>
     </div>

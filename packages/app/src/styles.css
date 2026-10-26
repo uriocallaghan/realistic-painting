@@ -631,19 +631,6 @@ input[type='range']::-moz-range-thumb {
   padding: 0 8px;
 }
 
-/* The loaded paint: one disc, or two halves when the brush carries two colours. */
-.loaded {
-  width: 40px;
-  height: 40px;
-  border-radius: 50%;
-  position: relative;
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.16);
-  transition: background var(--t-med) var(--out);
-}
-.loaded.dual {
-  background: linear-gradient(135deg, var(--a) 0 50%, var(--b) 50% 100%) !important;
-}
-
 /* Swatch strip: every colour of the active palette at once. */
 .swatches {
   display: flex;
@@ -750,20 +737,6 @@ input[type='range']::-moz-range-thumb {
 }
 .mix:active {
   transform: scale(0.88);
-}
-
-/* Mini palette preview inside the dock's palette button. */
-.mini {
-  width: 40px;
-  height: 40px;
-  border-radius: 50%;
-  overflow: hidden;
-  display: flex;
-  transform: rotate(-20deg);
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.16);
-}
-.mini i {
-  flex: 1;
 }
 
 /* ------------------------------------------------------------------ */

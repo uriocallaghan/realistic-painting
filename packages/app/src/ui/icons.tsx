@@ -47,6 +47,15 @@ export const Icons = {
       <path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4" />
     </I>
   ),
+  /** Palettes: a painter's palette with its thumb hole. */
+  palette: () => (
+    <I label="palette">
+      <path d="M12 3.5c-5 0-8.5 3.6-8.5 8.2 0 4.5 3.6 8.8 8.4 8.8 1.6 0 2.3-.9 2.3-2 0-1.4-1.2-1.9-1.2-3.1 0-1 .8-1.6 1.9-1.6h2.2c2.4 0 3.4-1.6 3.4-3.6 0-3.8-3.8-6.7-8.5-6.7z" />
+      <circle cx="8" cy="11" r="1.1" />
+      <circle cx="11" cy="7.5" r="1.1" />
+      <circle cx="15.3" cy="8.2" r="1.1" />
+    </I>
+  ),
   /** Light & surface: a lamp raking over ridged paint. */
   surface: () => (
     <I label="surface">

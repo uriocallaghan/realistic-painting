@@ -704,6 +704,15 @@ export function Studio({
           setEditing(null);
         }}
         menuOpen={menuOpen}
+        lightOpen={inspector === 'light'}
+        onLight={() => {
+          setMenuOpen(false);
+          setEditing(null);
+          setMix(false);
+          setInspector((cur) => (cur === 'light' ? null : 'light'));
+          // Canvas & light docks on the right too.
+          setSideOpen(false);
+        }}
       />
       {menuOpen && (
         <Menu
@@ -745,8 +754,6 @@ export function Studio({
           setEditing(null);
           setMix(false);
           setInspector((cur) => (cur === k ? null : k));
-          // Canvas & light docks on the right too.
-          if (k === 'light') setSideOpen(false);
         }}
         onColour={pickColour}
         onEdit={(slot) => {
