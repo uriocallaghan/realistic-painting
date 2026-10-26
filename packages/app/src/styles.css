@@ -864,6 +864,8 @@ input[type='range']::-moz-range-thumb {
   z-index: 18;
   pointer-events: none;
   animation: rise var(--t-slow) var(--out) both;
+  /* Rises as one picture: nothing inside is drawn again while it moves. */
+  will-change: transform, opacity;
 }
 .tb-tray {
   /* Opaque, like the film on a light box: the radiographs need a dark ground whatever is painted behind. */
@@ -901,6 +903,8 @@ input[type='range']::-moz-range-thumb {
   padding: 0;
   border-radius: 16px 16px 0 0;
   transition: background var(--t-fast);
+  /* A pick repaints only the slots it changes. */
+  contain: layout paint;
 }
 .tb-slot[aria-selected='true'] {
   background: linear-gradient(to bottom, rgba(255, 255, 255, 0.16), rgba(255, 255, 255, 0.03));

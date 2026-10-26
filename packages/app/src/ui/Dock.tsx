@@ -3,7 +3,7 @@ import type { BrushPreset, Palette } from '@linseed/engine';
 import { customPigmentId, pigmentHex } from '@linseed/engine';
 import type { BrushState } from './Studio';
 import { Icons } from './icons';
-import { ToolIcon } from './ToolBox';
+import { ToolIcon, usePrewarmTools } from './ToolBox';
 import { shadesOf } from './shades';
 
 export type InspectorKind = 'brush' | 'paint' | 'palettes' | 'light';
@@ -77,6 +77,7 @@ export function Dock(p: {
   onMix: () => void;
 }) {
   const { brush, palette } = p;
+  usePrewarmTools(p.preset.id);
   const hasSecond = brush.load.secondary !== null;
   const roleOf = (id: string) =>
     brush.load.primary === id ? 'primary' : brush.load.secondary === id ? 'secondary' : null;
