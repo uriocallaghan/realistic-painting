@@ -340,8 +340,8 @@ export const PALETTE_SOURCES: ReadonlyArray<{
     name: 'Sumi',
     mood: 'Pine-soot and oil-soot ink with the old Chinese colours: indigo, ochre, rouge, cinnabar, gamboge, azurite, malachite, shell white.',
     hex: [
-      '#17181A',
-      '#1D1A17',
+      '#1B1C19',
+      '#1D1B18',
       '#2E3F57',
       '#9C5B34',
       '#9E2B3A',

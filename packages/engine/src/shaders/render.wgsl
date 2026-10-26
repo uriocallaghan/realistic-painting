@@ -1,4 +1,5 @@
 // #include "layers.wgsl"
+// #include "wash.wgsl"
 // Studio renderer: a fullscreen triangle that maps screen pixels to canvas
 // pixels through the view transform, composites the paint layers over the
 // ground and lights the physical surface.
@@ -33,15 +34,12 @@ struct RenderUniforms {
 @group(0) @binding(6) var heightTex: texture_2d_array<f32>;
 @group(0) @binding(7) var<uniform> S: LayerStack;
 // Ink and water still moving in the paper of the active layer (wash.wgsl).
-@group(0) @binding(8) var waterTex: texture_2d<f32>;
-@group(0) @binding(9) var inkTex: texture_2d<f32>;
+@group(0) @binding(8) var waterTex: texture_2d<u32>;
 
 // The primed ground every layer's film colour was computed over (deposit.wgsl GROUND).
 const GROUND_REF: vec3f = vec3f(0.82, 0.78, 0.70);
 // Share of the key light that ambient occlusion also hides (it is a soft box).
 const KEY_AO: f32 = 0.5;
-// wash.wgsl WASH_HIDING: optical strength of ink per µm.
-const INK_HIDING: f32 = 0.07;
 // How much of the occlusion survives inside the paint film.
 const AO_IN_PAINT: f32 = 0.35;
 // Micro-tooth of the film (pigment grains): roughness variation per half pixel.
@@ -198,16 +196,15 @@ fn fs_main(in: VSOut) -> @location(0) vec4f {
     cov = cov + (1.0 - cov) * a;
     if (u32(slot) == U.mode.z) {
       // Ink not fixed yet: a stain in the wet paper of this layer (thin
-      // Kubelka–Munk layer over what is there, as wash_fix will lay it).
-      let wv = textureLoad(waterTex, hpx, 0);
-      let wink = wv.y + wv.z;
+      // Kubelka–Munk layer over what is there, as wash_lay will lay it).
+      let wv = wash_unpack(textureLoad(waterTex, hpx, 0));
+      let wink = wv.s + wv.f;
       if (wink > 0.0) {
-        let iv = textureLoad(inkTex, hpx, 0);
-        let m = clamp(iv.rgb, vec3f(0.004), vec3f(0.996));
+        let m = clamp(wv.ink.rgb, vec3f(0.004), vec3f(0.996));
         let ks = (1.0 - m) * (1.0 - m) / (2.0 * m);
-        albedo = albedo * exp(-2.0 * ks * wink * iv.w * INK_HIDING / max(U.ground.w, 1e-3));
+        albedo = albedo * exp(-2.0 * ks * wink * wv.ink.w * WASH_HIDING / max(U.ground.w, 1e-3));
       }
-      water = wv.x;
+      water = wv.w;
     }
   }
   // Wet paper turns darker and more translucent; standing water is a mirror.

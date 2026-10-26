@@ -26,6 +26,15 @@ export function unionRect(a: Rect | null, b: Rect): Rect {
   return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
 }
 
+/** The overlap of two rects, or null when they do not meet. */
+export function intersectRect(a: Rect, b: Rect): Rect | null {
+  const x0 = Math.max(a.x, b.x);
+  const y0 = Math.max(a.y, b.y);
+  const x1 = Math.min(a.x + a.w, b.x + b.w);
+  const y1 = Math.min(a.y + a.h, b.y + b.h);
+  return x1 > x0 && y1 > y0 ? { x: x0, y: y0, w: x1 - x0, h: y1 - y0 } : null;
+}
+
 export function rectIsEmpty(r: Rect): boolean {
   return r.w <= 0 || r.h <= 0;
 }

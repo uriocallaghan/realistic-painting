@@ -8,7 +8,7 @@
  * Drying (P5) runs on a timer over window-sized chunks of the whole canvas.
  *
  * Ink brushes replace deposit → mixwet with ink_deposit, which lays ink and water into the wash; the
- * wash (wash_flow, wash_fix) then runs every frame over the wet region until the paper is dry.
+ * wash (wash_step, then wash_lay once a frame) runs over the wet region until the paper is dry.
  */
 import type {
   BindGroup,
@@ -23,7 +23,7 @@ import type { PigmentModel } from '../pigment/PigmentModel';
 import type { CanvasState } from '../canvas/CanvasState';
 import { SUBSTRATE_INDEX, SUBSTRATE_PRESETS } from '../canvas/CanvasState';
 import type { Rect } from '../canvas/Rect';
-import { clampRect, expandRect, unionRect } from '../canvas/Rect';
+import { clampRect, expandRect, intersectRect, unionRect } from '../canvas/Rect';
 import { brushCapacity, type BrushPreset } from '../brush/presets';
 import { SPLAT_FLOATS, contactOverlap, splatBristle } from '../brush/BristleModel';
 import type { SimParams } from './SimParams';
@@ -46,6 +46,10 @@ const SIM_HALO = 6;
 const SHADE_HALO = 22;
 /** Most wash steps a frame runs; a slow frame slows the wash rather than stalling the next one. */
 const MAX_WASH_STEPS = 12;
+/** Room the wash steps get round fresh ink before the wet bounds come back from the GPU, px. */
+const WASH_ROOM = 24;
+/** wash_lay.wgsl FAR: no wet pixel. */
+const WASH_FAR = 1 << 30;
 
 export interface BatchInput {
   /** [x, y, r, force, vx, vy, bristle, substep] × count */
@@ -73,8 +77,8 @@ export class Pipeline {
   private pDisplace!: ComputePipeline;
   private pPaste!: ComputePipeline;
   private pInkDeposit!: ComputePipeline;
-  private pWashFlow!: ComputePipeline;
-  private pWashFix!: ComputePipeline;
+  private pWashStep!: ComputePipeline;
+  private pWashLay!: ComputePipeline;
   private pMixwet!: ComputePipeline;
   private pDry!: ComputePipeline;
   private pShade!: ComputePipeline;
@@ -117,12 +121,26 @@ export class Pipeline {
   private bgDisplace!: BindGroup;
   private bgPaste!: BindGroup;
   private bgInkDeposit!: BindGroup;
-  /** Wash bind groups and uniforms, one set per window-sized chunk of the wet region (and final step). */
-  private readonly washSets = new Map<string, { u: GpuBuffer; flow: BindGroup; fix: BindGroup }>();
-  /** Region the ink wash covers (null: the paper is dry), how long it has run, steps owed. */
+  /**
+   * Wash uniforms and bind groups: 'step' (water → spare, spare → water), and one per window-sized
+   * chunk of the wet region for wash_lay.
+   */
+  private readonly washSets = new Map<string, { u: GpuBuffer; bg: BindGroup[] }>();
+  /** Every pixel the water may reach (null: the paper is dry): the brush rects plus WASH.REACH. */
+  private washReach: Rect | null = null;
+  /** The part of it that may still be wet, where the steps run (walls no water crosses). */
   private washBox: Rect | null = null;
+  /** How long the wash has run since ink last landed, steps owed. */
   private washClock = 0;
   private washOwed = 0;
+  /** Wet bounds on their way back from the GPU: steps run since, ink laid down since. */
+  private washProbe: { steps: number; fresh: Rect | null } | null = null;
+  /** The GPU found nothing wet: the next tick finishes the wash. */
+  private washDry = false;
+  /** The bounds staging buffer is mapped or about to be: no copy into it until it is back. */
+  private washReading = false;
+  private readonly washBounds: GpuBuffer;
+  private readonly washStaging: GpuBuffer;
   private bgMixwet!: BindGroup;
   /** one per layer slot: drying runs on every wet layer, not only the active one */
   private bgDry: BindGroup[] = [];
@@ -149,6 +167,16 @@ export class Pipeline {
       label: 'frame-uniforms',
       size: 144,
       usage: { uniform: true, copyDst: true },
+    });
+    this.washBounds = b.createBuffer({
+      label: 'wash-bounds',
+      size: 16,
+      usage: { storage: true, copySrc: true, copyDst: true },
+    });
+    this.washStaging = b.createBuffer({
+      label: 'wash-bounds-read',
+      size: 16,
+      usage: { mapRead: true, copyDst: true },
     });
     this.mergeUniform = b.createBuffer({
       label: 'merge-uniforms',
@@ -363,47 +391,42 @@ export class Pipeline {
       entry: 'main',
       bindings: [
         { binding: 0, kind: 'uniform' },
-        { binding: 1, kind: 'texture', format: 'rgba32float' },
-        { binding: 2, kind: 'texture', format: 'rgba16float' },
-        { binding: 3, kind: 'texture', format: 'rgba8unorm' },
-        { binding: 4, kind: 'storage-texture-write', format: 'rgba32float' },
-        { binding: 5, kind: 'storage-texture-write', format: 'rgba16float' },
+        { binding: 1, kind: 'texture', format: 'rgba32uint' },
+        { binding: 2, kind: 'texture', format: 'rgba8unorm' },
+        { binding: 3, kind: 'storage-texture-write', format: 'rgba32uint' },
+        { binding: 4, kind: 'storage-read' },
+        { binding: 5, kind: 'storage-read' },
         { binding: 6, kind: 'storage-read' },
         { binding: 7, kind: 'storage-read' },
         { binding: 8, kind: 'storage-read' },
-        { binding: 9, kind: 'storage-read' },
-        { binding: 10, kind: 'storage-read' },
       ],
     });
-    this.pWashFlow = b.createComputePipeline({
-      label: 'wash_flow',
-      code: composeShader('wash_flow'),
+    this.pWashStep = b.createComputePipeline({
+      label: 'wash_step',
+      code: composeShader('wash_step'),
       entry: 'main',
       bindings: [
         { binding: 0, kind: 'uniform' },
-        { binding: 1, kind: 'texture', format: 'rgba32float' },
-        { binding: 2, kind: 'texture', format: 'rgba16float' },
-        { binding: 3, kind: 'texture', format: 'rgba8unorm' },
-        { binding: 4, kind: 'storage-texture-write', format: 'rgba32float' },
-        { binding: 5, kind: 'storage-texture-write', format: 'rgba16float' },
+        { binding: 1, kind: 'texture', format: 'rgba32uint' },
+        { binding: 2, kind: 'texture', format: 'rgba8unorm' },
+        { binding: 3, kind: 'storage-texture-write', format: 'rgba32uint' },
       ],
     });
-    this.pWashFix = b.createComputePipeline({
-      label: 'wash_fix',
-      code: composeShader('wash_fix', pw),
+    this.pWashLay = b.createComputePipeline({
+      label: 'wash_lay',
+      code: composeShader('wash_lay', pw),
       entry: 'main',
       bindings: [
         { binding: 0, kind: 'uniform' },
-        { binding: 1, kind: 'texture', format: 'rgba32float' },
+        { binding: 1, kind: 'texture', format: 'rgba32uint' },
         { binding: 2, kind: 'texture', format: 'rgba16float' },
-        { binding: 3, kind: 'texture', format: 'rgba8unorm' },
+        { binding: 3, kind: 'texture', format: 'r32float' },
         { binding: 4, kind: 'texture', format: 'rgba16float' },
-        { binding: 5, kind: 'texture', format: 'r32float' },
-        { binding: 6, kind: 'texture', format: 'rgba16float' },
-        { binding: 7, kind: 'storage-texture-write', format: 'rgba32float' },
+        { binding: 5, kind: 'storage-texture-write', format: 'rgba32uint' },
+        { binding: 6, kind: 'storage-texture-write', format: 'rgba16float' },
+        { binding: 7, kind: 'storage-texture-write', format: 'r32float' },
         { binding: 8, kind: 'storage-texture-write', format: 'rgba16float' },
-        { binding: 9, kind: 'storage-texture-write', format: 'r32float' },
-        { binding: 10, kind: 'storage-texture-write', format: 'rgba16float' },
+        { binding: 9, kind: 'storage-rw' },
       ],
     });
     this.pSubstrate = b.createComputePipeline({
@@ -502,16 +525,14 @@ export class Pipeline {
     const w = c.water;
     this.bgInkDeposit = b.createBindGroup('bg-ink-deposit', this.pInkDeposit, [
       { binding: 0, buffer: this.uniform },
-      { binding: 1, texture: w.winWater },
-      { binding: 2, texture: w.winInk },
-      { binding: 3, texture: c.substrate },
-      { binding: 4, texture: w.water },
-      { binding: 5, texture: w.ink },
-      { binding: 6, buffer: this.geom },
-      { binding: 7, buffer: this.sout },
-      { binding: 8, buffer: this.cellStart },
-      { binding: 9, buffer: this.cellCount },
-      { binding: 10, buffer: this.cellItems },
+      { binding: 1, texture: w.win },
+      { binding: 2, texture: c.substrate },
+      { binding: 3, texture: w.water },
+      { binding: 4, buffer: this.geom },
+      { binding: 5, buffer: this.sout },
+      { binding: 6, buffer: this.cellStart },
+      { binding: 7, buffer: this.cellCount },
+      { binding: 8, buffer: this.cellItems },
     ]);
     for (const set of this.washSets.values()) set.u.destroy();
     this.washSets.clear();
@@ -742,8 +763,11 @@ export class Pipeline {
       rec.compute(this.pBristle, this.bgBristle, Math.ceil(nb / 64), 1, 1, 'bristle_load');
       rec.compute(this.pInkDeposit, this.bgInkDeposit, wx, wy, 1, 'ink_deposit');
       const inkTimings = rec.submit();
-      const reach = clampRect(expandRect(rect, WASH.REACH), c.width, c.height);
-      this.washBox = this.washBox ? unionRect(this.washBox, reach) : reach;
+      this.washReach = unionRect(this.washReach, clampRect(expandRect(rect, WASH.REACH), c.width, c.height));
+      const room = intersectRect(expandRect(rect, WASH_ROOM), this.washReach)!;
+      this.washBox = unionRect(this.washBox, room);
+      if (this.washProbe) this.washProbe.fresh = unionRect(this.washProbe.fresh, room);
+      this.washDry = false;
       this.washClock = 0;
       return { result: { rect, shadeRect: rect, splats: count }, timings: inkTimings };
     }
@@ -784,14 +808,18 @@ export class Pipeline {
   /**
    * Run the ink wash for `dt` seconds of document time (whole steps, at most MAX_WASH_STEPS a frame).
    * `beforeSim` lets the caller snapshot undo tiles before the film changes. Returns the region it
-   * worked on, or null when nothing ran. When the wash time is up the remaining ink is fixed.
+   * worked on, or null when nothing ran. When the paper is dry, or the wash time is up, the remaining
+   * ink is fixed.
    */
   tickWash(dt: number, beforeSim?: (rec: CommandRecorder, rect: Rect) => void): Rect | null {
     const box = this.washBox;
     if (!box) return null;
+    if (this.washDry) return this.finishWash(beforeSim);
     this.washOwed = Math.min(this.washOwed + dt * WASH.HZ, MAX_WASH_STEPS);
-    const steps = Math.floor(this.washOwed);
-    if (steps === 0) return null;
+    // An odd number of steps leaves the state in the spare texture, and wash_lay brings it back.
+    let steps = Math.floor(this.washOwed);
+    if (steps % 2 === 0) steps -= 1;
+    if (steps <= 0) return null;
     this.washOwed -= steps;
     this.washClock += steps / WASH.HZ;
     if (this.washClock >= WASH.SECONDS) return this.finishWash(beforeSim);
@@ -805,6 +833,9 @@ export class Pipeline {
     if (!box) return null;
     this.runWash(box, 1, true, beforeSim);
     this.washBox = null;
+    this.washReach = null;
+    this.washProbe = null;
+    this.washDry = false;
     this.washClock = 0;
     this.washOwed = 0;
     // The fixed ink is a film now (a thin one): bring the relief and occlusion up to date.
@@ -820,50 +851,83 @@ export class Pipeline {
   ): void {
     this.ensureBindGroups();
     const c = this.canvas;
-    // Window-sized chunks with a 1 px ring each side for the neighbours.
-    const span = c.windowSize - 2;
-    const chunks: {
-      set: { u: GpuBuffer; flow: BindGroup; fix: BindGroup };
-      win: Rect;
-      inner: Rect;
-    }[] = [];
+    const be = this.backend;
+    const walls = [box.x, box.y, box.x + box.w - 1, box.y + box.h - 1];
+    const uniforms = (win: Rect, inner: Rect, last: boolean) => {
+      const data = new ArrayBuffer(64);
+      const i32 = new Int32Array(data, 0, 12);
+      i32.set([win.x, win.y, win.w, win.h]);
+      i32.set(walls, 4);
+      i32.set([inner.x, inner.y, inner.x + inner.w - 1, inner.y + inner.h - 1], 8);
+      new Float32Array(data, 48, 4).set([1 / WASH.HZ, last ? 1 : 0, this.params.scatterLen, 0]);
+      return new Uint8Array(data);
+    };
+    const step = this.washSet('step');
+    be.writeBuffer(step.u, 0, uniforms(box, box, false));
+    // wash_lay reads the film through window-sized snapshots.
+    const span = c.windowSize;
+    const chunks: { lay: BindGroup; win: Rect }[] = [];
     for (let y = box.y; y < box.y + box.h; y += span) {
       for (let x = box.x; x < box.x + box.w; x += span) {
-        const inner = clampRect({ x, y, w: span, h: span }, box.x + box.w, box.y + box.h);
-        const win = clampRect(expandRect(inner, 1), c.width, c.height);
-        const set = this.washSet(chunks.length, final);
-        const data = new ArrayBuffer(64);
-        const i32 = new Int32Array(data, 0, 12);
-        i32.set([win.x, win.y, win.w, win.h]);
-        i32.set([box.x, box.y, box.x + box.w - 1, box.y + box.h - 1], 4);
-        i32.set([inner.x, inner.y, inner.x + inner.w - 1, inner.y + inner.h - 1], 8);
-        new Float32Array(data, 48, 4).set([1 / WASH.HZ, final ? 1 : 0, this.params.scatterLen, 0]);
-        this.backend.writeBuffer(set.u, 0, new Uint8Array(data));
-        chunks.push({ set, win, inner });
+        const win = clampRect({ x, y, w: span, h: span }, box.x + box.w, box.y + box.h);
+        const set = this.washSet(String(chunks.length));
+        be.writeBuffer(set.u, 0, uniforms(win, win, final));
+        chunks.push({ lay: set.bg[0]!, win });
       }
     }
-    const rec = this.backend.beginCommands('wash');
+    // Ask where the paper is still wet, one question in flight at a time.
+    const probe = !this.washReading && !final;
+    if (probe) be.writeBuffer(this.washBounds, 0, new Int32Array(4).fill(WASH_FAR));
+    const rec = be.beginCommands('wash');
     beforeSim?.(rec, box);
-    for (let s = 0; s < steps; s++) {
-      for (const k of chunks) {
-        c.water.snapshot(rec, k.win);
-        const wx = Math.ceil(k.inner.w / 8),
-          wy = Math.ceil(k.inner.h / 8);
-        rec.compute(this.pWashFlow, k.set.flow, wx, wy, 1, 'wash_flow');
-      }
-      for (const k of chunks) {
-        c.water.snapshot(rec, k.win);
-        c.snapshot(rec, k.win);
-        const wx = Math.ceil(k.inner.w / 8),
-          wy = Math.ceil(k.inner.h / 8);
-        rec.compute(this.pWashFix, k.set.fix, wx, wy, 1, 'wash_fix');
-      }
+    const wx = Math.ceil(box.w / 16),
+      wy = Math.ceil(box.h / 16);
+    for (let s = 0; s < steps; s++) rec.compute(this.pWashStep, step.bg[s % 2]!, wx, wy, 1, 'wash_step');
+    for (const k of chunks) {
+      c.snapshot(rec, k.win);
+      rec.compute(this.pWashLay, k.lay, Math.ceil(k.win.w / 8), Math.ceil(k.win.h / 8), 1, 'wash_lay');
     }
+    if (probe) rec.copyBufferToBuffer(this.washBounds, 0, this.washStaging, 0, 16);
     void rec.submit();
+    if (this.washProbe) this.washProbe.steps += steps;
+    if (probe) {
+      const p = { steps: 0, fresh: null as Rect | null };
+      this.washProbe = p;
+      this.washReading = true;
+      be.readBuffer(this.washStaging, 16).then(
+        (buf) => {
+          this.washReading = false;
+          this.probed(p, new Int32Array(buf));
+        },
+        () => {
+          this.washReading = false;
+          if (this.washProbe === p) this.washProbe = null;
+        },
+      );
+    }
   }
 
-  private washSet(i: number, final: boolean): { u: GpuBuffer; flow: BindGroup; fix: BindGroup } {
-    const key = `${i}:${final ? 1 : 0}`;
+  /**
+   * The wet bounds are back: shrink the steps to them, with room for how far the water can have run
+   * since (a pixel a step at most), plus any ink laid down since; nothing wet ends the wash.
+   */
+  private probed(p: { steps: number; fresh: Rect | null }, b: Int32Array): void {
+    if (this.washProbe !== p) return;
+    this.washProbe = null;
+    const reach = this.washReach;
+    if (!reach) return;
+    let next: Rect | null = null;
+    if (b[0]! < WASH_FAR) {
+      const m = p.steps + 2;
+      const wet = { x: b[0]! - m, y: b[1]! - m, w: -b[2]! - b[0]! + 1 + 2 * m, h: -b[3]! - b[1]! + 1 + 2 * m };
+      next = intersectRect(wet, reach);
+    }
+    if (p.fresh) next = unionRect(next, p.fresh);
+    if (next) this.washBox = next;
+    else this.washDry = true;
+  }
+
+  private washSet(key: string): { u: GpuBuffer; bg: BindGroup[] } {
     let set = this.washSets.get(key);
     if (set) return set;
     const b = this.backend;
@@ -875,29 +939,32 @@ export class Pipeline {
       size: 64,
       usage: { uniform: true, copyDst: true },
     });
+    const stepBg = (from: GpuTexture, to: GpuTexture, name: string) =>
+      b.createBindGroup(`bg-wash-step-${name}`, this.pWashStep, [
+        { binding: 0, buffer: u },
+        { binding: 1, texture: from },
+        { binding: 2, texture: c.substrate },
+        { binding: 3, texture: to },
+      ]);
     set = {
       u,
-      flow: b.createBindGroup(`bg-wash-flow-${key}`, this.pWashFlow, [
-        { binding: 0, buffer: u },
-        { binding: 1, texture: w.winWater },
-        { binding: 2, texture: w.winInk },
-        { binding: 3, texture: c.substrate },
-        { binding: 4, texture: w.water },
-        { binding: 5, texture: w.ink },
-      ]),
-      fix: b.createBindGroup(`bg-wash-fix-${key}`, this.pWashFix, [
-        { binding: 0, buffer: u },
-        { binding: 1, texture: w.winWater },
-        { binding: 2, texture: w.winInk },
-        { binding: 3, texture: c.substrate },
-        { binding: 4, texture: c.winPaint },
-        { binding: 5, texture: c.winHeight },
-        { binding: 6, texture: c.winPhys },
-        { binding: 7, texture: w.water },
-        { binding: 8, texture: c.paint, layer: a },
-        { binding: 9, texture: c.height_, layer: a },
-        { binding: 10, texture: c.phys, layer: a },
-      ]),
+      bg:
+        key === 'step'
+          ? [stepBg(w.water, w.spare, 'there'), stepBg(w.spare, w.water, 'back')]
+          : [
+              b.createBindGroup(`bg-wash-lay-${key}`, this.pWashLay, [
+                { binding: 0, buffer: u },
+                { binding: 1, texture: w.spare },
+                { binding: 2, texture: c.winPaint },
+                { binding: 3, texture: c.winHeight },
+                { binding: 4, texture: c.winPhys },
+                { binding: 5, texture: w.water },
+                { binding: 6, texture: c.paint, layer: a },
+                { binding: 7, texture: c.height_, layer: a },
+                { binding: 8, texture: c.phys, layer: a },
+                { binding: 9, buffer: this.washBounds },
+              ]),
+            ],
     };
     this.washSets.set(key, set);
     return set;
@@ -992,6 +1059,8 @@ export class Pipeline {
       this.cellStart,
       this.cellCount,
       this.cellItems,
+      this.washBounds,
+      this.washStaging,
       ...[...this.washSets.values()].map((s) => s.u),
     ])
       b.destroy();

@@ -162,7 +162,7 @@ export const HOG_FLAT: BrushPreset = {
   groove: 0.14,
   sizeRange: [8, 320],
   hairSize: 48,
-  defaultSize: 28,
+  defaultSize: 64,
 };
 
 export const HOG_BRIGHT: BrushPreset = {
@@ -189,7 +189,7 @@ export const HOG_BRIGHT: BrushPreset = {
   wander: 0.015,
   sizeRange: [8, 280],
   hairSize: 48,
-  defaultSize: 26,
+  defaultSize: 56,
 };
 
 export const FILBERT: BrushPreset = {
@@ -212,7 +212,7 @@ export const FILBERT: BrushPreset = {
   clump: 0.35,
   sizeRange: [8, 300],
   hairSize: 48,
-  defaultSize: 30,
+  defaultSize: 64,
 };
 
 export const ROUND: BrushPreset = {
@@ -240,7 +240,7 @@ export const ROUND: BrushPreset = {
   wander: 0.03,
   sizeRange: [4, 200],
   hairSize: 36,
-  defaultSize: 18,
+  defaultSize: 40,
 };
 
 export const FAN: BrushPreset = {
@@ -267,7 +267,7 @@ export const FAN: BrushPreset = {
   groove: 0.12,
   sizeRange: [16, 360],
   hairSize: 120,
-  defaultSize: 48,
+  defaultSize: 100,
 };
 
 export const SABLE_FLAT: BrushPreset = {
@@ -298,7 +298,7 @@ export const SABLE_FLAT: BrushPreset = {
   wander: 0.008,
   sizeRange: [6, 260],
   hairSize: 40,
-  defaultSize: 30,
+  defaultSize: 60,
 };
 
 export const PALETTE_KNIFE: BrushPreset = {
@@ -329,7 +329,7 @@ export const PALETTE_KNIFE: BrushPreset = {
   wander: 0,
   sizeRange: [12, 360],
   hairSize: 120,
-  defaultSize: 40,
+  defaultSize: 80,
 };
 
 export const DRY_BRUSH: BrushPreset = {
@@ -358,7 +358,7 @@ export const DRY_BRUSH: BrushPreset = {
   wander: 0.03,
   sizeRange: [8, 320],
   hairSize: 64,
-  defaultSize: 28,
+  defaultSize: 64,
 };
 
 export const RIGGER: BrushPreset = {
@@ -388,7 +388,7 @@ export const RIGGER: BrushPreset = {
   wander: 0.02,
   sizeRange: [2, 40],
   hairSize: 18,
-  defaultSize: 6,
+  defaultSize: 12,
 };
 
 /** A clean, soft brush: no paint of its own, it softens and fuses the wet paint it crosses. */
@@ -421,7 +421,7 @@ export const BLENDER: BrushPreset = {
   loadsPaint: false,
   sizeRange: [8, 360],
   hairSize: 48,
-  defaultSize: 40,
+  defaultSize: 80,
 };
 
 /** A cotton rag: lifts wet paint off the canvas (the oil painter's eraser); dry paint stays. */
@@ -454,7 +454,7 @@ export const RAG: BrushPreset = {
   loadsPaint: false,
   sizeRange: [16, 600],
   hairSize: 160,
-  defaultSize: 60,
+  defaultSize: 130,
 };
 
 /* ------------------------------------------------------------------ */
@@ -499,7 +499,7 @@ export const PENCIL_2H: BrushPreset = {
   depositRate: 0.16,
   sizeRange: [1, 12],
   hairSize: 12,
-  defaultSize: 3,
+  defaultSize: 5,
 };
 
 export const PENCIL_HB: BrushPreset = {
@@ -516,7 +516,7 @@ export const PENCIL_HB: BrushPreset = {
   depositRate: 0.2,
   sizeRange: [1, 16],
   hairSize: 16,
-  defaultSize: 4,
+  defaultSize: 6,
 };
 
 export const PENCIL_6B: BrushPreset = {
@@ -537,7 +537,7 @@ export const PENCIL_6B: BrushPreset = {
   crumble: 0.1,
   sizeRange: [2, 24],
   hairSize: 24,
-  defaultSize: 6,
+  defaultSize: 9,
 };
 
 export const CHARCOAL_PENCIL: BrushPreset = {
@@ -560,7 +560,7 @@ export const CHARCOAL_PENCIL: BrushPreset = {
   wander: 0.008,
   sizeRange: [2, 24],
   hairSize: 24,
-  defaultSize: 6,
+  defaultSize: 10,
 };
 
 export const COLOUR_PENCIL: BrushPreset = {
@@ -578,7 +578,7 @@ export const COLOUR_PENCIL: BrushPreset = {
   depositRate: 0.18,
   sizeRange: [1, 18],
   hairSize: 18,
-  defaultSize: 5,
+  defaultSize: 8,
 };
 
 export const GRAPHITE_STICK: BrushPreset = {
@@ -602,7 +602,7 @@ export const GRAPHITE_STICK: BrushPreset = {
   depositRate: 0.22,
   sizeRange: [8, 120],
   hairSize: 40,
-  defaultSize: 30,
+  defaultSize: 48,
 };
 
 /* ------------------------------------------------------------------ */
@@ -647,7 +647,7 @@ export const OIL_PASTEL: BrushPreset = {
   depositRate: 0.12,
   sizeRange: [8, 60],
   hairSize: 40,
-  defaultSize: 22,
+  defaultSize: 36,
 };
 
 export const PASTEL_SIDE: BrushPreset = {
@@ -669,7 +669,7 @@ export const PASTEL_SIDE: BrushPreset = {
   depositRate: 0.12,
   sizeRange: [16, 140],
   hairSize: 60,
-  defaultSize: 48,
+  defaultSize: 80,
 };
 
 export const SOFT_PASTEL: BrushPreset = {
@@ -695,7 +695,7 @@ export const SOFT_PASTEL: BrushPreset = {
   groove: 0.05,
   sizeRange: [8, 70],
   hairSize: 44,
-  defaultSize: 26,
+  defaultSize: 40,
 };
 
 export const WAX_CRAYON: BrushPreset = {
@@ -722,7 +722,7 @@ export const WAX_CRAYON: BrushPreset = {
   groove: 0,
   sizeRange: [4, 40],
   hairSize: 30,
-  defaultSize: 12,
+  defaultSize: 20,
 };
 
 export const OIL_BAR: BrushPreset = {
@@ -750,7 +750,7 @@ export const OIL_BAR: BrushPreset = {
   groove: 0.08,
   sizeRange: [10, 90],
   hairSize: 50,
-  defaultSize: 32,
+  defaultSize: 50,
 };
 
 /** A rubber-tipped colour shaper: no colour of its own, it pushes, smudges and blends pastel and paint. */
@@ -781,7 +781,7 @@ export const COLOUR_SHAPER: BrushPreset = {
   loadsPaint: false,
   sizeRange: [6, 60],
   hairSize: 40,
-  defaultSize: 20,
+  defaultSize: 32,
 };
 
 /* ------------------------------------------------------------------ */
@@ -829,7 +829,7 @@ export const LANZHU_BRUSH: BrushPreset = {
   wander: 0.015,
   sizeRange: [4, 80],
   hairSize: 36,
-  defaultSize: 20,
+  defaultSize: 36,
 };
 
 export const GOAT_BRUSH: BrushPreset = {
@@ -853,7 +853,7 @@ export const GOAT_BRUSH: BrushPreset = {
   wander: 0.02,
   sizeRange: [8, 160],
   hairSize: 48,
-  defaultSize: 40,
+  defaultSize: 80,
 };
 
 export const LEAF_VEIN_BRUSH: BrushPreset = {
@@ -878,7 +878,7 @@ export const LEAF_VEIN_BRUSH: BrushPreset = {
   wander: 0.008,
   sizeRange: [2, 24],
   hairSize: 16,
-  defaultSize: 5,
+  defaultSize: 10,
 };
 
 export const MOUNTAIN_HORSE_BRUSH: BrushPreset = {
@@ -904,7 +904,7 @@ export const MOUNTAIN_HORSE_BRUSH: BrushPreset = {
   wander: 0.03,
   sizeRange: [6, 120],
   hairSize: 40,
-  defaultSize: 28,
+  defaultSize: 56,
 };
 
 export const PAIBI_BRUSH: BrushPreset = {
@@ -931,7 +931,7 @@ export const PAIBI_BRUSH: BrushPreset = {
   wander: 0.006,
   sizeRange: [20, 360],
   hairSize: 60,
-  defaultSize: 90,
+  defaultSize: 160,
 };
 
 /** Clean water on a soft brush: it carries no ink, it dilutes, spreads and blooms the wet ink it meets. */
@@ -957,7 +957,7 @@ export const WATER_BRUSH: BrushPreset = {
   wander: 0.015,
   sizeRange: [6, 120],
   hairSize: 40,
-  defaultSize: 30,
+  defaultSize: 60,
 };
 
 export const BRUSHES: readonly BrushPreset[] = [

@@ -632,7 +632,9 @@ export function tipTarget(sat: number): number {
 
 /**
  * Water fraction of hair `i` of an ink brush loaded at `water`: the hairs at the point (round) or along one
- * edge (flat, a corner dipped in ink) are darker, the belly paler. Clean water stays clean.
+ * edge (flat, a corner dipped in ink) are darker, the belly paler. A brush never takes ink evenly either:
+ * clumps of hair and single hairs hold denser ink than their neighbours, which is where the dark threads
+ * and the uneven tone inside one stroke come from. Clean water stays clean.
  */
 function inkWater(
   preset: BrushPreset,
@@ -642,15 +644,26 @@ function inkWater(
   water: number,
 ): number {
   if (water >= 1) return 1;
-  const g =
-    preset.shape === 'round'
-      ? Math.hypot(layout.u[i]!, layout.v[i]!) / Math.max(size / 2, 1e-3)
-      : layout.u[i]! / Math.max(size, 1e-3) + 0.5;
-  return clamp(water + (1 - water) * INK_TIP_SHADE * (g - 0.4), 0, 1);
+  const u = layout.u[i]! / Math.max(size, 1e-3);
+  const v = layout.v[i]! / Math.max(size, 1e-3);
+  const g = preset.shape === 'round' ? 2 * Math.hypot(u, v) : u + 0.5;
+  const clump = Math.sin(u * 23.1 + 1.7) * Math.sin(v * 17.3 + 0.4);
+  const hair = hash1(i * 7.13 + 0.5) - 0.5;
+  const shade = INK_TIP_SHADE * (g - 0.4) + INK_CLUMP * clump + INK_HAIR * hair;
+  return clamp(water + (1 - water) * shade, 0, 1);
 }
 
 /** How much paler the belly of an ink brush is than its point, as a share of the room left to clean water. */
-const INK_TIP_SHADE = 0.5;
+const INK_TIP_SHADE = 0.8;
+/** Tone spread between clumps of hair and between single hairs, same units. */
+const INK_CLUMP = 0.25;
+const INK_HAIR = 0.45;
+
+/** Deterministic hash in [0, 1). */
+function hash1(x: number): number {
+  const s = Math.sin(x * 12.9898) * 43758.5453;
+  return s - Math.floor(s);
+}
 
 /** Tip film of a solid stick at the start of a stroke, fraction of the tip's capacity. */
 const SOLID_TIP = 0.5;

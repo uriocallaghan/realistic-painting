@@ -4,7 +4,7 @@
 // variants; grounds sampled from scanned height maps of real fabric and
 // paper; and the imperfections of a hand-primed ground.
 //   r = relief 0..1   g = absorbency 0..1   b = tone variation (fibres, stains)
-//   a = fibre connectivity: how readily water runs through the ground (wash_flow.wgsl)
+//   a = fibre connectivity: how readily water runs through the ground (wash_step.wgsl)
 
 struct SubstrateParams {
   // width, height, preset (0 linen-fine, 1 linen-medium, 2 cotton-coarse, 3 panel-smooth,
@@ -123,7 +123,6 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
 
   // Absorbency: gesso applied unevenly with a brush.
   var absorb = P.params.w + (vnoise(fp / 23.0 + seed * 7.0) - 0.5) * 0.4 + (vnoise(fp / 3.0 + seed) - 0.5) * 0.1;
-  // Water runs as easily everywhere on a woven or primed ground.
   var conn = 1.0;
   // Xuan paper: almost flat, a fibre mat with the cloudy formation of a
   // handmade sheet; the fibres carry water (and ink) further than the mat.
@@ -136,6 +135,11 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
       + (vnoise(fp / 14.0 + seed * 2.0) - 0.5) * 0.12 + (fiber - 0.5) * 0.05;
     absorb = P.params.w + (cloud - 0.5) * 0.12;
     conn = clamp((0.3 + 0.8 * min(dens, 1.0) + 0.2 * (vnoise(fp / 6.0 + seed * 3.0) - 0.5)) * (0.8 + 0.4 * cloud), 0.1, 1.0);
+  } else {
+    // Any other ground still has fibres under its size or gesso: ink feathers
+    // along them and along the threads, only less than in paper made for it.
+    let fib = min(xuan_fibres(fp, seed), 1.0);
+    conn = clamp(0.35 + 0.5 * fib + 0.3 * (relief - 0.5), 0.15, 1.0);
   }
 
   // Imperfections of a hand-primed ground.

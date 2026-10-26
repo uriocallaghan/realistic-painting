@@ -1,9 +1,10 @@
 /**
- * CPU twin of the ink wash (ink_deposit.wgsl, wash_flow.wgsl, wash_fix.wgsl): water and suspended ink
- * spreading through the paper, ink fixing into the fibres. Same order, same arithmetic: flow reads a
- * snapshot and writes the live state, then fix reads a fresh snapshot.
+ * CPU twin of the ink wash (ink_deposit.wgsl, wash_step.wgsl, wash_lay.wgsl): water and suspended ink
+ * spreading through the paper, ink fixing into the fibres. Same order, same arithmetic: each step reads
+ * a snapshot of the state and writes the live one; the caught ink joins the film once per advance, as
+ * wash_lay does once per frame.
  */
-import { WASH, granulation, inkStrength } from '../stroke/wash';
+import { WASH, granulation, inkAbsorb, inkStrength } from '../stroke/wash';
 import type { PigmentMath, RGB } from '../pigment/PigmentMath';
 
 const clamp01 = (x: number) => (x < 0 ? 0 : x > 1 ? 1 : x);
@@ -25,6 +26,9 @@ const NB: readonly [number, number, number][] = [
   [1, -1, 0.5],
   [-1, -1, 0.5],
 ];
+
+/** Share of the suspended ink that goes with water flowing into a pixel holding `w` µm of water. */
+const carry = (w: number) => (w > WASH.WET ? WASH.CARRY : WASH.CARRY_FRONT);
 
 /** Film planes the fixed ink is written into (CpuPipeline's). */
 export interface FilmPlanes {
@@ -74,11 +78,12 @@ export class CpuWash {
 
   /**
    * ink_deposit.wgsl: an ink brush lays `liquid` µm of ink and water at pixel q. `water` is the water
-   * fraction of what the hair carries (0 ink from the stone .. 1 clean water).
+   * fraction of what the hair carries (0 ink from the stone .. 1 clean water), `dense` how much thicker a hair
+   * running dry lays it.
    */
-  deposit(q: number, liquid: number, water: number, pig: RGB, hiding: number): void {
+  deposit(q: number, liquid: number, water: number, pig: RGB, hiding: number, dense = 1): void {
     if (liquid <= 0) return;
-    const solids = liquid * inkStrength(water) * WASH.SOLIDS;
+    const solids = liquid * inkStrength(water) * WASH.SOLIDS * dense;
     const s0 = this.S[q]!;
     if (solids > 0) {
       const m = s0 > 1e-6 ? this.pigment.mix(this.mrgb(q), s0, pig, solids) : pig;
@@ -116,17 +121,22 @@ export class CpuWash {
     this.clock = 0;
   }
 
-  /** Advance the wash by `seconds` of document time (whole steps of 1 / WASH.HZ). */
+  /** Advance the wash by `seconds` of document time (whole steps of 1 / WASH.HZ), then lay. */
   advance(seconds: number, film: FilmPlanes): void {
+    if (!this.box) return;
     let steps = Math.round(seconds * WASH.HZ);
-    while (steps-- > 0 && this.box) {
+    let final = false;
+    while (steps-- > 0) {
       this.clock += 1 / WASH.HZ;
-      const final = this.clock >= WASH.SECONDS;
-      this.flow();
-      const wet = this.fix(film, final);
-      // Nothing left to move: the final step only lays what is still waiting in F.
-      if (!wet && !final) this.fix(film, true);
-      if (final || !wet) this.box = null;
+      final = this.clock >= WASH.SECONDS;
+      this.step();
+      if (final) break;
+    }
+    const wet = this.layAll(film, final);
+    // Nothing left to move: the paper is dry, the wash is over.
+    if (final || !wet) {
+      if (!final) this.layAll(film, true);
+      this.box = null;
     }
   }
 
@@ -135,72 +145,102 @@ export class CpuWash {
     while (this.box) this.advance(0.25, film);
   }
 
-  /* ---- wash_flow.wgsl ----------------------------------------------- */
+  /** Substrate of the twin: set by CpuPipeline. */
+  substrate: Float32Array = new Float32Array(0);
 
-  private flow(): void {
+  /* ---- wash_step.wgsl ----------------------------------------------- */
+
+  private step(): void {
     const b = this.box!;
     const { w } = this;
+    const U = this.substrate;
+    const dt = 1 / WASH.HZ;
     this.sW.set(this.W);
     this.sS.set(this.S);
     this.sM.set(this.M);
+    const sW = this.sW,
+      sS = this.sS,
+      sM = this.sM;
+    const inBox = (x: number, y: number) => x >= b.x0 && y >= b.y0 && x <= b.x1 && y <= b.y1;
     for (let y = b.y0; y <= b.y1; y++) {
       for (let x = b.x0; x <= b.x1; x++) {
         const i = y * w + x;
-        const Wi = this.sW[i]!;
+        const Wi = sW[i]!;
+        const Si = sS[i]!;
+        // Dry paper with no wet neighbour: nothing moves, nothing fixes.
+        let anyWet = Wi > WASH.WET || Si > 0;
+        for (let n = 0; n < 8 && !anyWet; n++) {
+          const nx = x + NB[n]![0],
+            ny = y + NB[n]![1];
+          anyWet = inBox(nx, ny) && sW[ny * w + nx]! > WASH.WET;
+        }
+        if (!anyWet) continue;
         let dW = 0;
         let sOut = 0;
         let sIn = 0;
+        let dry = 0;
         // Colour of the ink flowing in, weighted by amount (linear: the particles do not react).
         let mr = 0,
           mg = 0,
           mb = 0,
           mh = 0;
-        for (const [dx, dy, k] of NB) {
+        for (let n = 0; n < 8; n++) {
+          const [dx, dy, k] = NB[n]!;
           const nx = x + dx,
             ny = y + dy;
-          if (nx < b.x0 || ny < b.y0 || nx > b.x1 || ny > b.y1) continue;
+          if (!inBox(nx, ny)) continue;
           const j = ny * w + nx;
-          const Wj = this.sW[j]!;
+          const Wj = sW[j]!;
+          if (n < 4 && Wj <= WASH.WET) dry += 0.25;
           if (Wi <= WASH.WET && Wj <= WASH.WET) continue;
           const f = this.rate(j, i, k) - this.rate(i, j, k);
           if (f === 0) continue;
           dW += f;
           if (f > 0) {
             // In from j, carrying its ink.
-            const s = f * this.carry(i) * (this.sS[j]! / Math.max(Wj, 1e-4));
+            const s = f * carry(Wi) * (sS[j]! / Math.max(Wj, 1e-4));
             if (s > 0) {
-              mr += this.sM[j * 4]! * s;
-              mg += this.sM[j * 4 + 1]! * s;
-              mb += this.sM[j * 4 + 2]! * s;
-              mh += this.sM[j * 4 + 3]! * s;
+              mr += sM[j * 4]! * s;
+              mg += sM[j * 4 + 1]! * s;
+              mb += sM[j * 4 + 2]! * s;
+              mh += sM[j * 4 + 3]! * s;
               sIn += s;
             }
           } else {
-            sOut += -f * this.carry(j) * (this.sS[i]! / Math.max(Wi, 1e-4));
+            sOut += -f * carry(Wj) * (Si / Math.max(Wi, 1e-4));
           }
         }
-        if (dW === 0) continue;
-        const sKeep = Math.max(0, this.sS[i]! - sOut);
-        this.W[i] = Math.max(0, Wi + dW);
-        this.S[i] = sKeep + sIn;
+        const sKeep = Math.max(0, Si - sOut);
+        const s1 = sKeep + sIn;
+        const o = i * 4;
         if (sIn > 0) {
-          const o = i * 4;
-          const tot = sKeep + sIn;
-          this.M[o] = (this.sM[o]! * sKeep + mr) / tot;
-          this.M[o + 1] = (this.sM[o + 1]! * sKeep + mg) / tot;
-          this.M[o + 2] = (this.sM[o + 2]! * sKeep + mb) / tot;
-          this.M[o + 3] = (this.sM[o + 3]! * sKeep + mh) / tot;
+          this.M[o] = (sM[o]! * sKeep + mr) / s1;
+          this.M[o + 1] = (sM[o + 1]! * sKeep + mg) / s1;
+          this.M[o + 2] = (sM[o + 2]! * sKeep + mb) / s1;
+          this.M[o + 3] = (sM[o + 3]! * sKeep + mh) / s1;
         }
+        // Evaporation and fixation, on the water the flow left.
+        const a = inkAbsorb(U[o + 1]!);
+        let W1 = Math.max(
+          0,
+          Wi + dW - dt * (WASH.EVAP + WASH.SINK * a) * (1 + WASH.EDGE_EVAP * dry),
+        );
+        const gran =
+          1 + WASH.GRAIN * granulation(this.M[o + 3]!, this.mrgb(i)) * (0.5 - U[o]!) * 2;
+        // Long fibres catch more of the passing ink: the halo is feathered along them.
+        const fibre = 0.4 + 1.2 * U[o + 3]!;
+        const kfix =
+          (WASH.FIX_ABSORB * a + WASH.FIX_EDGE / (W1 + WASH.EDGE_W0)) * Math.max(gran, 0) * fibre;
+        let dep = s1 * (1 - Math.exp(-kfix * dt));
+        if (W1 <= WASH.WET) {
+          dep = s1;
+          W1 = 0;
+        }
+        this.W[i] = W1;
+        this.S[i] = s1 - dep;
+        this.F[i] = this.F[i]! + dep;
       }
     }
-  }
-
-  /** Substrate of the twin: set by CpuPipeline. */
-  substrate: Float32Array = new Float32Array(0);
-
-  /** Share of the suspended ink that goes with water flowing into pixel `dst`. */
-  private carry(dst: number): number {
-    return this.sW[dst]! > WASH.WET ? WASH.CARRY : WASH.CARRY_FRONT;
   }
 
   /**
@@ -215,7 +255,7 @@ export class CpuWash {
     const U = this.substrate;
     const fs = U[src * 4 + 3]!,
       fd = U[dst * 4 + 3]!;
-    const ad = U[dst * 4 + 1]!;
+    const ad = inkAbsorb(U[dst * 4 + 1]!);
     const Wd = this.sW[dst]!;
     const level = Wd > WASH.WET ? Wd : (WASH.PIN * (0.2 + 4 * (1 - fd))) / (0.25 + ad);
     const head = Ws - level + WASH.GRAVITY * (U[src * 4]! - U[dst * 4]!);
@@ -226,58 +266,37 @@ export class CpuWash {
     return WASH.FLOW * k * perm * glue * head;
   }
 
-  /* ---- wash_fix.wgsl ------------------------------------------------ */
+  /* ---- wash_lay.wgsl ------------------------------------------------ */
 
-  /** Returns whether any water or suspended ink is left. */
-  private fix(film: FilmPlanes, final: boolean): boolean {
+  /**
+   * Caught ink thick enough to record joins the film; on paper that has dried, or on the final step,
+   * what is left, unless it is too little to see (a trace laid at half-float resolution would only add
+   * a grey rim). Returns whether any water or suspended ink is left.
+   */
+  private layAll(film: FilmPlanes, final: boolean): boolean {
     let left = false;
     const b = this.box!;
     const { w } = this;
-    const dt = 1 / WASH.HZ;
-    this.sW.set(this.W);
-    const U = film.substrate;
     const P = film.paint,
       H = film.height,
       Q = film.phys;
     for (let y = b.y0; y <= b.y1; y++) {
       for (let x = b.x0; x <= b.x1; x++) {
         const i = y * w + x;
-        const W0 = this.sW[i]!;
-        const S0 = this.S[i]!;
-        const F0 = this.F[i]!;
-        if (W0 <= 0 && S0 <= 0 && F0 <= 0) continue;
-        const a = U[i * 4 + 1]!;
-        let dry = 0;
-        for (let d = 0; d < 4; d++) {
-          const [dx, dy] = NB[d]!;
-          const nx = Math.min(b.x1, Math.max(b.x0, x + dx)),
-            ny = Math.min(b.y1, Math.max(b.y0, y + dy));
-          if (this.sW[ny * w + nx]! <= WASH.WET) dry += 0.25;
+        if (final) {
+          this.F[i] = this.F[i]! + this.S[i]!;
+          this.S[i] = 0;
+          this.W[i] = 0;
         }
-        let W1 = Math.max(0, W0 - dt * (WASH.EVAP + WASH.SINK * a) * (1 + WASH.EDGE_EVAP * dry));
-        const gran =
-          1 + WASH.GRAIN * granulation(this.M[i * 4 + 3]!, this.mrgb(i)) * (0.5 - U[i * 4]!) * 2;
-        // Long fibres catch more of the passing ink: the halo is feathered along them.
-        const fibre = 0.4 + 1.2 * U[i * 4 + 3]!;
-        const kfix =
-          (WASH.FIX_ABSORB * a + WASH.FIX_EDGE / (W1 + WASH.EDGE_W0)) * Math.max(gran, 0) * fibre;
-        let dep = S0 * (1 - Math.exp(-kfix * dt));
-        if (W1 <= WASH.WET || final) {
-          dep = S0;
-          W1 = 0;
-        }
-        this.W[i] = W1;
-        this.S[i] = S0 - dep;
-        let F1 = F0 + dep;
-        // Lay the caught ink once it is thick enough to record; on the last step what is left, unless
-        // it is too little to see (a trace laid at half-float resolution would only add a grey rim).
-        const t = (F1 * this.M[i * 4 + 3]! * WASH.HIDING) / film.scatterLen;
-        if (t >= WASH.LAYER_T || (final && t >= WASH.LAYER_T * 0.05)) {
-          this.lay(i, F1, film, P, H, Q);
-          F1 = 0;
-        } else if (final) F1 = 0;
-        this.F[i] = F1;
-        if (W1 > 0 || S0 - dep > 0) left = true;
+        const dry = this.W[i]! <= WASH.WET && this.S[i]! <= 0;
+        if (!dry) left = true;
+        const F = this.F[i]!;
+        if (F <= 0) continue;
+        const t = (F * this.M[i * 4 + 3]! * WASH.HIDING) / film.scatterLen;
+        if (t >= WASH.LAYER_T || (dry && t >= WASH.LAYER_T * 0.05)) {
+          this.lay(i, F, film, P, H, Q);
+          this.F[i] = 0;
+        } else if (dry) this.F[i] = 0;
       }
     }
     return left;

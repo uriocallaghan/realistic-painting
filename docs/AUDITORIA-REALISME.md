@@ -394,7 +394,7 @@ el motor sencer amb la llista de principis que ha passat l'usuari.
 | ------------------- | ----------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
 | **Pigments**        | Mescla subtractiva, transparència, opacitat, concentració, contaminació | Kubelka–Munk de 3 bandes, capes òptiques (veladura / cobriment), poder cobrent per pigment, pinzell brut | + **Concentració** de la tinta: aigua del pinzell (`load.water`) i els **cinc tons** (焦浓重淡清), amb el sutge que cau més de pressa que no puja l'aigua. + Paleta **Sumi** (sutge de pi i d'oli, colors xinesos)                                        | Espectre complet (no 3 bandes); K i S separats per pigment                               |
 | **Pinzells físics** | Fibres que es deformen i se separen, pressió, inclinació, càrrega       | Cerres amb molla, flocs, separació en pressionar, inclinació, punta + reserva                            | + Pinzells xinesos: cos que guarda molta aigua, **punta més fosca que el ventre** (un traç, molts tons), pèl que s'obre en assecar-se → **飞白**                                                                                                          | La inclinació només desplaça; el pinzell no gira sobre ell mateix                        |
-| **Fluids**          | Difusió, capil·laritat, gravetat, evaporació, viscositat, tensió sup.   | Desplaçament de pasta humida, mescla humit sobre humit, anivellament; res per a líquids                  | **Nou sistema de rentat** (`stroke/wash.ts`, `wash_flow` / `wash_fix`): capil·laritat per les fibres, **tensió superficial** al front (llindar), **viscositat** de la cola, **evaporació** (més ràpida a la vora), **gravetat** sobre el relleu del paper | Gravetat d'un full inclinat (ara el paper és pla); vessaments per sobre de la superfície |
+| **Fluids**          | Difusió, capil·laritat, gravetat, evaporació, viscositat, tensió sup.   | Desplaçament de pasta humida, mescla humit sobre humit, anivellament; res per a líquids                  | **Nou sistema de rentat** (`stroke/wash.ts`, `wash_step` / `wash_lay`): capil·laritat per les fibres, **tensió superficial** al front (llindar), **viscositat** de la cola, **evaporació** (més ràpida a la vora), **gravetat** sobre el relleu del paper | Gravetat d'un full inclinat (ara el paper és pla); vessaments per sobre de la superfície |
 | **Materials secs**  | Fricció, pols, adherència, desgast, deformació, partícules              | Gra (`tooth`), crestes, engrunes de cera, sense esgotar-se                                               | Sense canvis en aquesta ronda                                                                                                                                                                                                                             | Desgast de la punta al llarg del traç; pols de carbó que s'escampa fora del traç         |
 | **Superfícies**     | Relleu del paper, absorció, rugositat, orientació de fibres, tela       | Teixits generats i escanejats, absorció per gesso, imperfeccions                                         | + **Paper xuan** cru i encolat: fibres llargues de líber en una estora (canal `a` del substrat = connectivitat de fibra), formació en núvol d'un full fet a mà, absorció alta (cru) o baixa (encolat)                                                     | Orientació global de les fibres (un full fet a mà té una direcció dominant)              |
 | **Il·luminació**    | Microombres, reflexos, relleu, brillantor, canvis en assecar-se         | AO, ombres projectades, GGX + entorn, acabat per eina                                                    | + **Paper mullat** més fosc i translúcid, **bassal** que fa de mirall, tinta humida visible abans de fixar-se; la tinta fixada és una taca **sense relleu** (sense ombra de contacte)                                                                     | La tinta densa (焦墨) seca fa una lluïssor de cola una mica més marcada                  |
@@ -404,18 +404,49 @@ el motor sencer amb la llista de principis que ha passat l'usuari.
 
 Estat per píxel (`canvas/WaterState.ts`, només la capa activa, no es desa ni entra a l'undo): aigua **W** (µm),
 tinta en suspensió **S**, tinta ja atrapada que espera **F**, i el color (to massiu, poder cobrent) d'aquesta
-tinta. A cada pas (480 per segon de temps de document):
+tinta, tot en un sol texel `rgba32uint`. A cada pas (480 per segon de temps de document), una sola passada
+(`wash_step.wgsl`) fa el flux i la fixació:
 
-1. **Flux** (`wash_flow.wgsl`): cada píxel intercanvia aigua amb els 8 veïns. Una fibra mullada pren aigua del
+1. **Flux**: cada píxel intercanvia aigua amb els 8 veïns. Una fibra mullada pren aigua del
    veí més mullat en proporció a la diferència; una de seca només quan l'aigua del costat supera un llindar
    (tensió superficial), més baix sobre fibres ben connectades i en paper absorbent: per això el front avança
    en filaments. La cola alenteix la tinta densa; l'aigua estancada baixa cap als buits del paper. L'aigua que
    entra en paper sec hi porta poca tinta (les fibres la filtren): halo d'aigua més clar (水晕).
-2. **Fixació** (`wash_fix.wgsl`): evaporació i absorció cap al gruix del paper (més ràpides a la vora), tinta
+2. **Fixació**: evaporació i absorció cap al gruix del paper (més ràpides a la vora), tinta
    atrapada per les fibres (més on hi ha fibres llargues, més on l'aigua és prima), pigments minerals que es
    dipositen als buits (granulació). Quan s'asseca, tot el que queda es fixa.
-3. La tinta fixada passa a la pel·lícula normal com una **taca**: color per Kubelka–Munk sobre el que hi havia,
+3. Un cop per fotograma (`wash_lay.wgsl`), la tinta fixada passa a la pel·lícula normal com una **taca**: color per Kubelka–Munk sobre el que hi havia,
    cobertura total, gairebé gens d'alçada.
+
+Tots els fons beuen tinta (`WASH.ABSORB_MIN`: fins i tot un fons encolat o amb gesso n'absorbeix) i tots tenen
+un mapa de fibres sota la cola o el gesso, de manera que la tinta s'esfilagarsa també sobre tela o tauler; el
+xuan cru continua sent el que més beu.
+
+### Rendiment (ronda 8)
+
+Abans, cada pas copiava la finestra d'aigua, la de tinta **i els plans de pintura** (color, alçada, físic) per
+fer flux i fixació en dues passades: 8–12 cops per fotograma. Mesurat amb tres traços del pinzell de cabra
+(80 px) en un Mac M: 34,6 ms per fotograma durant tot el rentat. Ara:
+
+- **Una passada per pas** (flux + evaporació + fixació) amb la tessel·la de 16×16 i el seu anell a memòria de
+  grup: cada veí es llegeix un cop, no 4–5.
+- **Ping-pong** entre dues textures de mida completa (`water` / `spare`): cap còpia per pas.
+- La tinta atrapada entra a la pel·lícula **un cop per fotograma** (KM és additiu per a un mateix pigment: posar
+  t₁ i després t₂ és el mateix que t₁ + t₂), així que els plans de pintura només es copien un cop per fotograma.
+- `wash_lay` recull els **límits del que encara és mullat** (atòmics per grup) i els llegeix de manera asíncrona:
+  els passos es redueixen a la zona mullada (amb marge d'un píxel per pas des de la lectura) i el rentat
+  s'acaba quan el paper és sec, no als 6 s fixos.
+
+Resultat: 60 fps (el límit de la pantalla) pintant i rentant alhora, també amb un paibi de 340 px.
+
+### Saturació i variació (ronda 8)
+
+- Tinta més densa (`SOLIDS` 0,2, `HIDING` 0,1) i tons més separats (`inkStrength` cúbica): jiao és negre, zhong
+  gris fosc, qing un vel.
+- Els pèls es carreguen de manera desigual: punta més fosca que la panxa, **grups de pèls** i **pèls solts** amb
+  tinta més densa → fils foscos i clars dins d'un mateix traç.
+- Un pèl que s'asseca deixa tinta **densa i rascada** (`DRY_DENSE`): 飞白 fosc, no un vel pàl·lid.
+- Sutge de pi i d'oli neutres (abans tiraven a lila i caqui pel ±1 de la regla del 1 %).
 
 L'undo del traç es manté obert mentre la tinta encara corre; desfer, canviar de capa o carregar un altre
 quadre acaba el rentat a l'instant.

@@ -18,8 +18,8 @@ import dry from '../shaders/dry.wgsl?raw';
 import merge from '../shaders/merge.wgsl?raw';
 import wash from '../shaders/wash.wgsl?raw';
 import inkDeposit from '../shaders/ink_deposit.wgsl?raw';
-import washFlow from '../shaders/wash_flow.wgsl?raw';
-import washFix from '../shaders/wash_fix.wgsl?raw';
+import washStep from '../shaders/wash_step.wgsl?raw';
+import washLay from '../shaders/wash_lay.wgsl?raw';
 
 export type ShaderName =
   | 'substrate'
@@ -33,8 +33,8 @@ export type ShaderName =
   | 'dry'
   | 'merge'
   | 'ink_deposit'
-  | 'wash_flow'
-  | 'wash_fix';
+  | 'wash_step'
+  | 'wash_lay';
 
 const sources: Record<string, string> = {
   'common.wgsl': common,
@@ -51,8 +51,8 @@ const sources: Record<string, string> = {
   merge,
   'wash.wgsl': wash,
   ink_deposit: inkDeposit,
-  wash_flow: washFlow,
-  wash_fix: washFix,
+  wash_step: washStep,
+  wash_lay: washLay,
 };
 
 function resolveIncludes(src: string, seen: Set<string>): string {

@@ -25,7 +25,7 @@ export const WASH = {
   /** Below this a pixel counts as dry, µm. */
   WET: 0.15,
   /** Ink solids per µm of liquid in ink straight from the stone (jiao mo). */
-  SOLIDS: 0.1,
+  SOLIDS: 0.2,
   /** Fraction of the suspended ink the water carries as it moves through wet paper. */
   CARRY: 0.6,
   /** ... and into dry paper: the fibres at the front filter the particles out (the pale water halo). */
@@ -51,7 +51,7 @@ export const WASH = {
    * Optical strength of fixed ink per µm, relative to an oil film of the same pigment (× its hiding). Ink is
    * a stain in the fibres, not a body of paint: a few µm of soot are black, a twentieth of that a pale grey.
    */
-  HIDING: 0.07,
+  HIDING: 0.1,
   /** Height fixed ink adds to the film per µm of solids: it sits in the fibres, it builds no body. */
   RELIEF: 0.02,
   /**
@@ -59,7 +59,19 @@ export const WASH = {
    * length) before it joins the film: a step's worth is far thinner than half-float colour can record.
    */
   LAYER_T: 2e-4,
+  /**
+   * Every ground drinks ink, even a sized or primed one (absorbency 0 still soaks this much in); paper
+   * made for ink drinks it all. See inkAbsorb.
+   */
+  ABSORB_MIN: 0.55,
+  /** A hair nearly out of ink lays ink this many times denser (the thick ink left round its core). */
+  DRY_DENSE: 6,
 } as const;
+
+/** How readily the ground takes up ink and water, from its absorbency (substrate g). */
+export function inkAbsorb(a: number): number {
+  return WASH.ABSORB_MIN + (1 - WASH.ABSORB_MIN) * a;
+}
 
 /**
  * Ink solids in the liquid of a hair whose water fraction is `water`, relative to ink from the stone. Painters
@@ -68,11 +80,11 @@ export const WASH = {
  */
 export function inkStrength(water: number): number {
   const k = 1 - Math.min(1, Math.max(0, water));
-  return k * k;
+  return k * k * k;
 }
 
-/** Water fraction of the liquid on an ink brush when the load does not say: a middle tone (zhong mo). */
-export const DEFAULT_INK_WATER = 0.45;
+/** Water fraction of the liquid on an ink brush when the load does not say: a dense tone (nong mo). */
+export const DEFAULT_INK_WATER = 0.25;
 
 /**
  * How strongly a pigment granulates: heavy, opaque mineral pigments (ochre, cinnabar, malachite) settle into

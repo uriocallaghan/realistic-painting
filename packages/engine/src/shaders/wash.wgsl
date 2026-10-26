@@ -1,12 +1,12 @@
-// Shared by the ink passes (ink_deposit, wash_flow, wash_fix). Constants mirror
-// stroke/wash.ts WASH (tests/unit/wash.test.ts checks they agree).
-//   water = (W water µm, S suspended ink µm, F fixed ink not yet in the film µm, 0)
-//   ink   = (masstone rgb of that ink, its hiding)
+// Shared by the ink passes (ink_deposit, wash_step, wash_lay) and render.wgsl. Constants mirror
+// stroke/wash.ts WASH (tests/unit/ink.test.ts checks they agree).
+//   state texel (rgba32uint) = W water µm, S suspended ink µm, F fixed ink not yet in the film µm
+//   (f32 bits), and the masstone + hiding of that ink packed in 4×8 bits (WaterState).
 
 const WASH_PIN: f32 = 0.8;
 const WASH_WET: f32 = 0.15;
 const WASH_FLOW: f32 = 0.15;
-const WASH_SOLIDS: f32 = 0.1;
+const WASH_SOLIDS: f32 = 0.2;
 const WASH_CARRY: f32 = 0.6;
 const WASH_CARRY_FRONT: f32 = 0.25;
 const WASH_FIX_ABSORB: f32 = 2.0;
@@ -20,8 +20,10 @@ const WASH_GLUE_REF: f32 = 0.05;
 const WASH_GRAVITY: f32 = 3.0;
 const WASH_GRAIN: f32 = 0.7;
 const WASH_LAYER_T: f32 = 2e-4;
-const WASH_HIDING: f32 = 0.07;
+const WASH_HIDING: f32 = 0.1;
 const WASH_RELIEF: f32 = 0.02;
+const WASH_ABSORB_MIN: f32 = 0.55;
+const WASH_DRY_DENSE: f32 = 6.0;
 
 struct WashUniforms {
   // canvas position and size of the snapshot window (texel (0,0) of the win textures)
@@ -34,10 +36,33 @@ struct WashUniforms {
   params: vec4f,
 };
 
+struct Wash {
+  w: f32,
+  s: f32,
+  f: f32,
+  // masstone rgb, hiding
+  ink: vec4f,
+};
+
+fn wash_unpack(t: vec4u) -> Wash {
+  let c = unpack4x8unorm(t.w);
+  return Wash(bitcast<f32>(t.x), bitcast<f32>(t.y), bitcast<f32>(t.z), vec4f(c.rgb * c.rgb, c.a * 4.0));
+}
+
+fn wash_pack(s: Wash) -> vec4u {
+  let c = vec4f(sqrt(clamp(s.ink.rgb, vec3f(0.0), vec3f(1.0))), clamp(s.ink.w * 0.25, 0.0, 1.0));
+  return vec4u(bitcast<u32>(s.w), bitcast<u32>(s.s), bitcast<u32>(s.f), pack4x8unorm(c));
+}
+
 // stroke/wash.ts inkStrength
 fn ink_strength(water: f32) -> f32 {
   let k = 1.0 - clamp(water, 0.0, 1.0);
-  return k * k;
+  return k * k * k;
+}
+
+// stroke/wash.ts inkAbsorb: every ground drinks ink; paper made for it drinks the most.
+fn ink_absorb(a: f32) -> f32 {
+  return WASH_ABSORB_MIN + (1.0 - WASH_ABSORB_MIN) * a;
 }
 
 // stroke/wash.ts granulation

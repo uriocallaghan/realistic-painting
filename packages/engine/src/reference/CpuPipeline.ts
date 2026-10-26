@@ -37,6 +37,7 @@ import {
 } from '../canvas/CanvasState';
 import { lightDirection } from '../render/light';
 import { CpuWash, type FilmPlanes } from './CpuWash';
+import { WASH } from '../stroke/wash';
 import { IMPASTO_GAIN, MAX_SUBSTEPS_PER_BATCH, crumbOffset } from '../stroke/constants';
 import type { CanvasSpec } from '@linseed/schema';
 import { DEFAULT_GROUND } from '@linseed/schema';
@@ -348,6 +349,12 @@ export class CpuPipeline {
                 (0.8 + 0.4 * cloud),
             ),
           );
+        }
+        else {
+          // Any other ground still has fibres under its size or gesso: ink feathers along them and
+          // along the threads, only less than in paper made for it.
+          const fib = Math.min(xuanFibres(fx, fy, seed), 1);
+          conn = Math.min(1, Math.max(0.15, 0.35 + 0.5 * fib + 0.3 * (relief - 0.5)));
         }
         let tone = presetIndex === 6 ? mix(fiber, relief, 0.5) : fiber;
         if (paper)
@@ -682,8 +689,9 @@ export class CpuPipeline {
       const fill = sout[s * 8 + 7]!;
       const pig: RGB = [sout[s * 8]!, sout[s * 8 + 1]!, sout[s * 8 + 2]!];
       const norm = splatNorm(r);
-      const thr = 1.1 - 1.3 * fill;
-      const band = 0.15 + 0.08 * Math.max(r - 1, 0);
+      const thr = 1 - 1.6 * fill;
+      const band = 0.25 + 0.08 * Math.max(r - 1, 0);
+      const dense = mix(WASH.DRY_DENSE, 1, smoothstep(0.15, 0.9, fill));
       const x0 = Math.max(0, Math.floor(x - r));
       const x1 = Math.min(this.w - 1, Math.ceil(x + r));
       const y0 = Math.max(0, Math.floor(y - r));
@@ -696,7 +704,7 @@ export class CpuPipeline {
           if (t >= 1) continue;
           const q = py * this.w + px;
           const gate = smoothstep(thr - band, thr + band, this.substrate[q * 4]!);
-          this.wash.deposit(q, ((dep0 * splatKernel(t)) / norm) * gate, water, pig, hide);
+          this.wash.deposit(q, ((dep0 * splatKernel(t)) / norm) * gate, water, pig, hide, dense);
         }
       }
     }

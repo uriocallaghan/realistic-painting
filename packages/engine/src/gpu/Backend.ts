@@ -9,7 +9,7 @@
  */
 
 export type TextureFormat =
-  'rgba16float' | 'rgba32float' | 'r32float' | 'rgba8unorm' | 'bgra8unorm';
+  'rgba16float' | 'rgba32float' | 'rgba32uint' | 'r32float' | 'rgba8unorm' | 'bgra8unorm';
 
 export interface TextureUsage {
   storage?: boolean;
@@ -227,6 +227,7 @@ export interface GpuBackend {
 export const bytesPerPixel: Record<TextureFormat, number> = {
   rgba16float: 8,
   rgba32float: 16,
+  rgba32uint: 16,
   r32float: 4,
   rgba8unorm: 4,
   bgra8unorm: 4,

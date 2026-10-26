@@ -126,8 +126,7 @@ export class Renderer {
           { binding: 5, kind: 'texture', format: 'rgba8unorm' },
           { binding: 6, kind: 'texture', format: 'r32float', array: true },
           { binding: 7, kind: 'uniform' },
-          { binding: 8, kind: 'texture', format: 'rgba32float' },
-          { binding: 9, kind: 'texture', format: 'rgba16float' },
+          { binding: 8, kind: 'texture', format: 'rgba32uint' },
         ],
       });
       this.pipelines.set(format, p);
@@ -153,7 +152,6 @@ export class Renderer {
         { binding: 6, texture: c.height_, array: true },
         { binding: 7, buffer: c.stackUniform },
         { binding: 8, texture: c.water.water },
-        { binding: 9, texture: c.water.ink },
       ]);
       this.bindGroups.set(format, bg);
     }

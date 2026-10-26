@@ -38,7 +38,9 @@ export interface BrushState {
   load: BrushLoad;
 }
 
-const BRUSH_KEY = 'linseed.brush.v1';
+const BRUSH_KEY = 'linseed.brush.v2';
+/** Before the tools grew their bigger default sizes: the size saved there is dropped. */
+const OLD_BRUSH_KEY = 'linseed.brush.v1';
 const PALETTE_KEY = 'linseed.palette.v1';
 /** Colours the painter changed, per palette: { paletteId: { slot: '#rrggbb' } }. */
 const EDITS_KEY = 'linseed.paletteEdits.v1';
@@ -57,6 +59,11 @@ function loadBrush(): BrushState {
     if (raw) {
       const b = JSON.parse(raw) as BrushState;
       if (BRUSHES.some((x) => x.id === b.brushId)) return b;
+    }
+    const old = localStorage.getItem(OLD_BRUSH_KEY);
+    if (old) {
+      const b = JSON.parse(old) as BrushState;
+      if (BRUSHES.some((x) => x.id === b.brushId)) return { ...b, size: brushById(b.brushId).defaultSize };
     }
   } catch {
     /* ignore */
@@ -678,11 +685,8 @@ export function Studio({
           size: Math.min(b.sizeRange[1], Math.max(b.sizeRange[0], size)),
         };
       });
-      // Ink only spreads into paper that drinks it; on a primed ground it stays where it lands.
-      if (b.medium === 'ink' && !engine.doc.canvas.substratePreset.startsWith('xuan'))
-        showToast('Ink spreads on xuan paper: Canvas & light → Raw xuan', 3200);
     },
-    [setBrush, engine, showToast],
+    [setBrush],
   );
   const dprNow = Math.min(DPR_CAP, window.devicePixelRatio || 1);
   useEffect(() => {
