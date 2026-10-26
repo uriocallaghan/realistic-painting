@@ -23,7 +23,7 @@ import type {
   TextureFormat,
 } from './gpu/Backend';
 import { WebGpuBackend } from './gpu/webgpu/WebGpuBackend';
-import { CanvasState, MAX_LAYERS, groundLinear } from './canvas/CanvasState';
+import { CanvasState, MAX_LAYERS, groundLinear, isScannedSubstrate } from './canvas/CanvasState';
 import type { Rect } from './canvas/Rect';
 import { clampRect, expandRect, tilesInRect, unionRect } from './canvas/Rect';
 import { Pipeline, MAX_SUBSTEPS_PER_BATCH } from './stroke/Pipeline';
@@ -119,7 +119,8 @@ export class Engine {
   private activePreset: BrushPreset | null = null;
   private strokeRect: Rect | null = null;
   private splatScratch = new Float32Array(256 * MAX_SUBSTEPS_PER_BATCH * SPLAT_FLOATS);
-  private stepDsScratch = new Float32Array(MAX_SUBSTEPS_PER_BATCH);
+  /** Per substep of a batch: travel (px), then duration (s). */
+  private stepDsScratch = new Float32Array(MAX_SUBSTEPS_PER_BATCH * 2);
   private surfaceW = 1;
   private surfaceH = 1;
   private readonly offscreen: boolean;
@@ -199,7 +200,7 @@ export class Engine {
       params,
       opts.offscreen ?? false,
     );
-    engine.pipeline.generateSubstrate();
+    engine.refreshSubstrate();
     engine.syncLook();
     engine.pipeline.shadeAll();
     return engine;
@@ -241,6 +242,8 @@ export class Engine {
       this.activeStroke = null;
       this.activePreset = null;
       this.scheduler.reset();
+      // Textures of the lost device are gone; scans are fetched again (from the HTTP cache).
+      this.scans.clear();
       this.canvasState = new CanvasState(backend, this.doc.canvas, this.doc.layers.length);
       this.pipeline = new Pipeline(backend, this.canvasState, this.pigmentModelRef, this.params);
       this.renderer = new Renderer(backend, this.canvasState);
@@ -489,6 +492,7 @@ export class Engine {
       let dt = 0;
       for (let k = 0; k < chunk.length; k++) {
         stepDs[k] = chunk[k]!.ds;
+        stepDs[MAX_SUBSTEPS_PER_BATCH + k] = chunk[k]!.dt;
         dt += chunk[k]!.dt;
       }
       const run = this.pipeline.runBatch(
@@ -825,12 +829,82 @@ export class Engine {
     this.doc.canvas = { ...this.doc.canvas, ...patch };
     this.canvasState.spec = this.doc.canvas;
     if (patch.substratePreset !== undefined || patch.imperfections !== undefined)
-      this.pipeline.generateSubstrate();
+      this.refreshSubstrate();
     this.reshadePending = true;
     this.dirty = true;
     this.doc.modifiedAt = Date.now();
     this.scheduleDocSave();
     this.emit('change');
+  }
+
+  /**
+   * Regenerate the ground texture. A scanned ground needs its height map:
+   * until it has been fetched the ground is drawn flat, then it is
+   * regenerated and the whole surface reshaded.
+   */
+  private refreshSubstrate(): void {
+    const id = this.doc.canvas.substratePreset;
+    const scan = isScannedSubstrate(id) ? this.scans.get(id) : undefined;
+    this.pipeline.setScan(scan ?? null);
+    this.pipeline.generateSubstrate();
+    if (!isScannedSubstrate(id) || scan) {
+      this.substrateReady = Promise.resolve();
+      return;
+    }
+    this.substrateReady = this.loadScan(id).then((tex) => {
+      if (!tex || this.destroyed || this.doc.canvas.substratePreset !== id) return;
+      this.pipeline.setScan(tex);
+      this.pipeline.generateSubstrate();
+      this.pipeline.shadeAll();
+      this.dirty = true;
+      this.emit('change');
+    });
+  }
+
+  /** Resolves once the current ground is fully generated (scanned height map included). */
+  substrateReady: Promise<void> = Promise.resolve();
+
+  private scans = new Map<string, GpuTexture>();
+  private scanLoads = new Map<string, Promise<GpuTexture | null>>();
+
+  /** Fetch `textures/<id>.png` (a greyscale height map) into a GPU texture, once per device. */
+  private loadScan(id: string): Promise<GpuTexture | null> {
+    const pending = this.scanLoads.get(id);
+    if (pending) return pending;
+    const backend = this.backend;
+    const load = (async () => {
+      try {
+        const res = await fetch(new URL(`textures/${id}.png`, document.baseURI));
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const bmp = await createImageBitmap(await res.blob(), {
+          colorSpaceConversion: 'none',
+          premultiplyAlpha: 'none',
+        });
+        const cv = new OffscreenCanvas(bmp.width, bmp.height);
+        const ctx = cv.getContext('2d', { willReadFrequently: true })!;
+        ctx.drawImage(bmp, 0, 0);
+        const px = ctx.getImageData(0, 0, bmp.width, bmp.height).data;
+        if (this.destroyed || backend !== this.backend) return null;
+        const tex = backend.createTexture({
+          label: `scan-${id}`,
+          width: bmp.width,
+          height: bmp.height,
+          format: 'rgba8unorm',
+          usage: { sampled: true, copyDst: true },
+        });
+        backend.writeTexture(tex, 0, 0, bmp.width, bmp.height, px, bmp.width * 4);
+        bmp.close();
+        this.scans.set(id, tex);
+        return tex;
+      } catch (err) {
+        console.warn(`[linseed] canvas texture ${id} could not be loaded`, err);
+        return null;
+      } finally {
+        this.scanLoads.delete(id);
+      }
+    })();
+    this.scanLoads.set(id, load);
+    return load;
   }
 
   /* ------------------------------------------------------------ documents */
@@ -904,7 +978,7 @@ export class Engine {
       this.history = new TileHistory(this.backend, this.canvasState, this.historyBudget);
     }
     this.assignSlots();
-    this.pipeline.generateSubstrate();
+    this.refreshSubstrate();
     for (const t of tiles) {
       const r = this.canvasState.tileRect(t.tile);
       if (r.w !== t.w || r.h !== t.h) continue;
@@ -1154,6 +1228,7 @@ export class Engine {
     this.renderer.destroy();
     this.history.destroy();
     this.canvasState.destroy();
+    for (const t of this.scans.values()) t.destroy();
     this.backend.destroy();
   }
 

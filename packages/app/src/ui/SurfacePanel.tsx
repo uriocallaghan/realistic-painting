@@ -2,6 +2,7 @@ import { useState } from 'react';
 import type { Engine } from '@linseed/engine';
 import type { StudioLight } from '@linseed/schema';
 import { DEFAULT_LIGHT } from '@linseed/schema';
+import { FormatSettings, GroundSettings, type CanvasFormat } from './CanvasSettings';
 import { Icons } from './icons';
 import { LightDial } from './LightDial';
 import { Slider } from './Slider';
@@ -87,11 +88,17 @@ const pct = (v: number) => `${Math.round(v * 100)}%`;
 const deg = (v: number) => `${Math.round((v * 180) / Math.PI)}°`;
 
 /**
- * Light & surface: the studio lamp plus how the paint's relief reads under it
- * (impasto depth, gloss, cast shadows, occlusion, canvas texture). The paint
- * itself never changes; only how it is seen.
+ * Canvas & light, one sheet: the studio lamp, the ground the painting is on
+ * (scanned or generated texture, primer colour, imperfections), how the
+ * paint's relief reads under the lamp, and the format of a new painting.
  */
-export function SurfacePanel({ engine }: { engine: Engine }) {
+export function SurfacePanel({
+  engine,
+  onNewCanvas,
+}: {
+  engine: Engine;
+  onNewCanvas: (f: CanvasFormat) => void;
+}) {
   const [, tick] = useState(0);
   const [lastDepth, setLastDepth] = useState(1);
   const l = engine.light;
@@ -147,6 +154,8 @@ export function SurfacePanel({ engine }: { engine: Engine }) {
           />
         </div>
       </div>
+
+      <GroundSettings engine={engine} weave={l.weave} setWeave={(v) => set({ weave: v })} />
 
       <div className="group-head">
         <h4>Paint</h4>
@@ -207,23 +216,13 @@ export function SurfacePanel({ engine }: { engine: Engine }) {
         testId="ao"
       />
 
-      <h4>Canvas</h4>
-      <Slider
-        label="Texture"
-        icon={<Icons.weave />}
-        value={l.weave}
-        min={0}
-        max={2}
-        format={pct}
-        onChange={(v) => set({ weave: v })}
-        testId="weave"
-      />
-
       <div className="actions">
         <button className="btn label" onClick={() => set({ ...DEFAULT_LIGHT })}>
-          Reset
+          Reset light
         </button>
       </div>
+
+      <FormatSettings engine={engine} onNewCanvas={onNewCanvas} />
     </div>
   );
 }

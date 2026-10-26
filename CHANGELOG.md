@@ -2,6 +2,23 @@
 
 All notable changes to Linseed are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Added
+
+- **Scanned canvas textures**: raw linen, fine linen, heavy canvas, burlap and oil paper, sampled from real photogrammetry height maps (CC0, Poly Haven and ambientCG) baked into tileable relief maps by `packages/tools/make-canvas-textures.mjs`. The substrate pass samples them (bilinear, wrapping, offset per painting) under the same gesso fill, absorbency and imperfections as the generated grounds; the picker shows a lit crop of each, tinted with the primer colour. The maps (~1 MB each) are fetched when a painting uses one and cached by the service worker, not precached. The CPU twin samples the same maps.
+
+### Changed
+
+- **Canvas & light is one sheet behind one dock button**: texture, primer colour, imperfections, the lamp, relief settings and the format of a new painting. The right-hand drawer now holds the layers only.
+- **Overpainting wet paint no longer piles up into lumps.** A loaded hair rides on the wet film that was there before the stroke: it lays less of its own paint and scrapes up what stands proud of its path (relative to the film it lays itself, so knives and glazes behave alike), and carries it along. Where two wet strokes cross the film is ≈1.15–1.45× one stroke instead of ≈2×; repeated passes level off at ≈1.2×. The film under the stroke is remembered at stroke start (`CanvasState.strokeBase`) so a stroke never rides on its own fresh paint. Pressed hairs also flatten the wet relief under them before depositing, so only the marks of the hairs passing now remain.
+- **Softer touch-downs**: paint transfers along each hair's own path (70 %), so hairs that lag and bunch where the brush lands no longer stamp a peak at the start of every stroke.
+- **Contact shadows**: ambient occlusion reaches ~20 px (3 mm) with a soft falloff and darkens the canvas fully next to raised paint, but only partly inside the translucent film (no dark pits between ridges). It now also dims the fill light and part of the key light (a soft box), so it reads. Cast shadows from ridges reach ~20 px under raking light.
+
+### Fixed
+
+- Approaching wet paint, a stroke stopped depositing early and lifted paint it was not touching (it read the canvas ahead of the hair but acted under it), leaving a thin band before every crossing.
+
 ## [0.8.0] — 2026-10-26
 
 ### Added

@@ -1,21 +1,41 @@
 // #include "common.wgsl"
 // Generates the canvas substrate once per document: a seeded plain weave with
 // gesso filling, fibre micro-noise and an absorbency map; jute and oil paper
-// variants; and the imperfections of a hand-primed ground.
+// variants; grounds sampled from scanned height maps of real fabric and
+// paper; and the imperfections of a hand-primed ground.
 //   r = relief 0..1   g = absorbency 0..1   b = tone variation (fibres, stains)   a = 1
 
 struct SubstrateParams {
   // width, height, preset (0 linen-fine, 1 linen-medium, 2 cotton-coarse, 3 panel-smooth,
-  // 4 jute-coarse, 5 oil-paper), 0
+  // 4 jute-coarse, 5 oil-paper, 6 scanned), 0
   size: vec4i,
   // seed, thread period (px), gesso fill 0..1, absorb base
   params: vec4f,
-  // imperfections 0..1, 0, 0, 0
+  // imperfections 0..1, scan texels per canvas pixel, 0, 0
   extra: vec4f,
 };
 
 @group(0) @binding(0) var<uniform> P: SubstrateParams;
 @group(0) @binding(1) var outTex: texture_storage_2d<rgba8unorm, write>;
+// Scanned height map (r = relief), tiled; 1×1 when the ground is generated.
+@group(0) @binding(2) var scanTex: texture_2d<f32>;
+
+fn wrap2(i: vec2i, d: vec2i) -> vec2i {
+  return ((i % d) + d) % d;
+}
+
+// Bilinear, wrapping sample of the scan at canvas position `fp`.
+fn scan_relief(fp: vec2f, scale: f32, offset: vec2f) -> f32 {
+  let d = vec2i(textureDimensions(scanTex));
+  let t = fp * scale + offset - 0.5;
+  let i = vec2i(floor(t));
+  let f = t - floor(t);
+  let a = textureLoad(scanTex, wrap2(i, d), 0).r;
+  let b = textureLoad(scanTex, wrap2(i + vec2i(1, 0), d), 0).r;
+  let c = textureLoad(scanTex, wrap2(i + vec2i(0, 1), d), 0).r;
+  let e = textureLoad(scanTex, wrap2(i + vec2i(1, 1), d), 0).r;
+  return mix(mix(a, b, f.x), mix(c, e, f.x), f.y);
+}
 
 @compute @workgroup_size(8, 8, 1)
 fn main(@builtin(global_invocation_id) gid: vec3u) {
@@ -57,6 +77,11 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
   // Fibre fuzz.
   let fiber = hash21(fp + seed);
   relief = relief + (fiber - 0.5) * 0.08;
+  // A scanned fabric or paper: the real thing, offset by the seed so two
+  // paintings on the same ground do not share a tile.
+  if (preset == 6) {
+    relief = scan_relief(fp, P.extra.y, vec2f(seed * 13.7, seed * 7.3)) + (fiber - 0.5) * 0.03;
+  }
   // Gesso fills the valleys.
   relief = mix(relief, max(relief, gesso * 0.75), gesso);
   if (preset == 3) {
@@ -73,7 +98,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
 
   // Imperfections of a hand-primed ground.
   let k = P.extra.x;
-  var tone = fiber;
+  var tone = select(fiber, mix(fiber, relief, 0.5), preset == 6);
   if (k > 0.0) {
     // Gesso laid on with a wide brush: long soft ridges in one direction.
     let ang = seed * 1.7;
@@ -84,13 +109,14 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     relief = relief + k * 0.22 * streak;
     absorb = absorb + k * 0.2 * streak;
     // Slubs: a thread thickens for a few periods (woven grounds only).
-    let woven = select(1.0, 0.0, preset == 3 || preset == 5);
+    // (A scan has its own slubs.)
+    let woven = select(1.0, 0.0, preset == 3 || preset == 5 || preset == 6);
     let slub = smoothstep(0.86, 0.97, vnoise(vec2f(f32(cx) * 7.3, y / (per * 5.0)) + seed * 11.0));
     relief = relief + k * 0.35 * slub * warp * woven;
     // Tone: uneven priming and a few specks of dust in the gesso.
     let stain = vnoise(fp / 210.0 + seed * 13.0) * 0.7 + vnoise(fp / 60.0 + seed * 3.0) * 0.3;
     let speck = step(0.9985, hash21(floor(fp / 2.0) + seed * 0.37));
-    tone = mix(fiber, stain, k * 0.6) * (1.0 - speck * k * 0.8);
+    tone = mix(tone, stain, k * 0.6) * (1.0 - speck * k * 0.8);
   }
   relief = clamp(relief, 0.0, 1.0);
 

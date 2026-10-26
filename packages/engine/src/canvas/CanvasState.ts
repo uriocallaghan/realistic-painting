@@ -36,6 +36,8 @@ export interface SubstratePreset {
   gesso: number;
   absorb: number;
   reliefUm: number;
+  /** Scanned grounds: height-map texels per canvas pixel at 150 µm/px (public/textures/<id>.png). */
+  scanScale?: number;
 }
 
 export const SUBSTRATE_PRESETS: Record<CanvasSpec['substratePreset'], SubstratePreset> = {
@@ -45,7 +47,17 @@ export const SUBSTRATE_PRESETS: Record<CanvasSpec['substratePreset'], SubstrateP
   'jute-coarse': { periodPx: 12, gesso: 0.2, absorb: 0.55, reliefUm: 90 },
   'oil-paper': { periodPx: 6, gesso: 1, absorb: 0.45, reliefUm: 14 },
   'panel-smooth': { periodPx: 6, gesso: 1, absorb: 0.2, reliefUm: 5 },
+  'scan-linen-raw': { periodPx: 4, gesso: 0.3, absorb: 0.4, reliefUm: 38, scanScale: 1 },
+  'scan-linen-fine': { periodPx: 5, gesso: 0.45, absorb: 0.35, reliefUm: 26, scanScale: 1.5 },
+  'scan-canvas-heavy': { periodPx: 8, gesso: 0.3, absorb: 0.45, reliefUm: 60, scanScale: 0.75 },
+  'scan-burlap': { periodPx: 13, gesso: 0.15, absorb: 0.55, reliefUm: 95, scanScale: 1 },
+  'scan-paper': { periodPx: 9, gesso: 0, absorb: 0.45, reliefUm: 16, scanScale: 1.5 },
 };
+
+/** Grounds sampled from a scanned height map rather than generated. */
+export function isScannedSubstrate(id: CanvasSpec['substratePreset']): boolean {
+  return SUBSTRATE_PRESETS[id].scanScale !== undefined;
+}
 
 /** substrate.wgsl preset numbering. */
 export const SUBSTRATE_INDEX: Record<CanvasSpec['substratePreset'], number> = {
@@ -55,6 +67,11 @@ export const SUBSTRATE_INDEX: Record<CanvasSpec['substratePreset'], number> = {
   'panel-smooth': 3,
   'jute-coarse': 4,
   'oil-paper': 5,
+  'scan-linen-raw': 6,
+  'scan-linen-fine': 6,
+  'scan-canvas-heavy': 6,
+  'scan-burlap': 6,
+  'scan-paper': 6,
 };
 
 /** deposit.wgsl GROUND: the ground every film colour is computed over. */
@@ -85,6 +102,8 @@ export class CanvasState {
   phys: GpuTexture;
   readonly substrate: GpuTexture;
   readonly shade: GpuTexture;
+  /** Height of the active layer when the current stroke began (bristle_load.wgsl). */
+  readonly strokeBase: GpuTexture;
   readonly winPaint: GpuTexture;
   readonly winHeight: GpuTexture;
   readonly winPhys: GpuTexture;
@@ -121,6 +140,13 @@ export class CanvasState {
       height: this.height,
       format: 'rgba8unorm',
       usage: { storage: true, sampled: true },
+    });
+    this.strokeBase = backend.createTexture({
+      label: 'stroke-base',
+      width: this.width,
+      height: this.height,
+      format: 'r32float',
+      usage: { sampled: true, copyDst: true },
     });
     this.shade = backend.createTexture({
       label: 'shade',
@@ -255,7 +281,8 @@ export class CanvasState {
       px *
         (this.capacity * (bytesPerPixel.rgba16float * 2 + bytesPerPixel.r32float) +
           bytesPerPixel.rgba16float +
-          bytesPerPixel.rgba8unorm) +
+          bytesPerPixel.rgba8unorm +
+          bytesPerPixel.r32float) +
       win * (bytesPerPixel.rgba16float * 2 + bytesPerPixel.r32float)
     );
   }
@@ -264,6 +291,22 @@ export class CanvasState {
   clampToWindow(r: Rect): Rect {
     const c = clampRect(r, this.width, this.height);
     return { x: c.x, y: c.y, w: Math.min(c.w, this.windowSize), h: Math.min(c.h, this.windowSize) };
+  }
+
+  /** Remember the active layer's film as the stroke about to start finds it. */
+  captureStrokeBase(rec: CommandRecorder): void {
+    rec.copyTextureToTexture(
+      this.height_,
+      0,
+      0,
+      this.strokeBase,
+      0,
+      0,
+      this.width,
+      this.height,
+      this.activeSlot,
+      0,
+    );
   }
 
   /** Copy `rect` of the active (or given) slot into the window at (0,0). */
@@ -317,6 +360,7 @@ export class CanvasState {
       this.phys,
       this.substrate,
       this.shade,
+      this.strokeBase,
       this.winPaint,
       this.winHeight,
       this.winPhys,

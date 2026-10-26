@@ -10,6 +10,7 @@ import {
   strokes,
   paintVolume,
 } from './harness';
+import sharp from 'sharp';
 import { CpuPipeline } from '../../packages/engine/src/reference/CpuPipeline';
 import { brushById } from '../../packages/engine/src/brush/presets';
 import type { StrokeSample } from '@linseed/schema';
@@ -239,6 +240,113 @@ test('GPU and CPU twin agree on the milestone stroke', async ({ page }) => {
   expect(painted).toBeGreaterThan(2000);
   expect(Math.abs(painted - paintedRef) / paintedRef).toBeLessThan(0.25);
   expect(meanDiff).toBeLessThan(0.06);
+});
+
+test('wet strokes cross without piling up, on a scanned ground, alike on GPU and CPU', async ({
+  page,
+}) => {
+  await openStudio(page);
+  const W = 480;
+  const H = 320;
+  await page.evaluate(
+    async ({ W, H }) => {
+      const e = (
+        window as unknown as {
+          __linseed: {
+            engine: {
+              newDocument(spec: unknown, title: string): Promise<void>;
+              substrateReady: Promise<void>;
+            };
+          };
+        }
+      ).__linseed.engine;
+      await e.newDocument(
+        { width: W, height: H, substratePreset: 'scan-linen-raw', substrateSeed: 7 },
+        'crossing',
+      );
+      await e.substrateReady;
+    },
+    { W, H },
+  );
+  await page.waitForTimeout(300);
+  const line = (x0: number, y0: number, x1: number, y1: number): StrokeSample[] =>
+    Array.from({ length: 80 }, (_, i) => {
+      const u = i / 79;
+      return {
+        t: (u * Math.hypot(x1 - x0, y1 - y0)) / 0.5,
+        x: x0 + (x1 - x0) * u,
+        y: y0 + (y1 - y0) * u,
+        p: 0.6,
+        tiltX: 0,
+        tiltY: 0,
+        azimuth: NaN,
+      };
+    });
+  const load = (primary: string) => ({
+    primary,
+    secondary: null,
+    ratio: 0,
+    amount: 0.85,
+    wetness: 0.9,
+  });
+  const strokesIn = [
+    { samples: line(40, 160, 440, 160), load: load('cadmium-yellow') },
+    { samples: line(240, 30, 240, 290), load: load('ultramarine-blue') },
+  ];
+  for (const s of strokesIn)
+    await paint(page, s.samples, { brushId: 'hog-flat', size: 40, load: s.load });
+  await page.waitForTimeout(500);
+  const gpu = await exportPixels(page);
+  const seeds = await page.evaluate(() =>
+    (
+      window as unknown as { __linseed: { engine: { doc: { strokes: { seed: number }[] } } } }
+    ).__linseed.engine.doc.strokes.map((s) => s.seed),
+  );
+
+  // The CPU twin reads the same scanned height map the engine fetched.
+  const { data, info } = await sharp('packages/app/public/textures/scan-linen-raw.png')
+    .greyscale()
+    .raw()
+    .toBuffer({ resolveWithObject: true });
+  const cpu = new CpuPipeline({
+    width: W,
+    height: H,
+    seed: 7,
+    substratePreset: 'scan-linen-raw',
+    scan: { width: info.width, height: info.height, data: new Uint8Array(data) },
+  });
+  strokesIn.forEach((s, i) =>
+    cpu.stroke({
+      preset: brushById('hog-flat'),
+      size: 40,
+      load: s.load,
+      samples: s.samples,
+      seed: seeds[i],
+    }),
+  );
+  // Where they cross, the second stroke drags the first instead of stacking on it.
+  const mean = (x0: number, y0: number, x1: number, y1: number) => {
+    let sum = 0;
+    for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) sum += cpu.height[y * W + x]!;
+    return sum / ((x1 - x0) * (y1 - y0));
+  };
+  const single = mean(330, 148, 400, 172);
+  const crossing = mean(228, 148, 252, 172);
+  console.log(`crossing: single ${single.toFixed(0)} µm, crossed ${crossing.toFixed(0)} µm`);
+  expect(crossing).toBeLessThan(single * 1.4);
+
+  const ref = cpu.render(
+    { azimuth: Math.PI * 0.75, elevation: Math.PI * 0.28, intensity: 1 },
+    'rendered',
+    1,
+  );
+  let sum = 0;
+  for (let q = 0; q < W * H; q++)
+    for (let ch = 0; ch < 3; ch++) sum += Math.abs(gpu.data[q * 4 + ch]! - ref[q * 3 + ch]!) / 3;
+  const meanDiff = sum / (W * H) / 255;
+  console.log(`scanned ground parity: mean |Δ| = ${(meanDiff * 100).toFixed(2)} %`);
+  expect(meanDiff).toBeLessThan(0.06);
+  expect((await diagnostics(page)).errorCount).toBe(0);
 });
 
 test('all eight brushes paint on the GPU and look different', async ({ page }) => {

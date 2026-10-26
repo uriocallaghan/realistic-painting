@@ -277,3 +277,62 @@ Les veladures deixen veure el color de la imprimació: una imprimatura tenyeix t
 Hi ha un test nou al navegador amb GPU: dues capes no es barregen, amagar la capa de dalt mostra la de sota i fusionar
 conserva la imatge. També hi ha tests unitaris de l'historial per capes i de la persistència per capes, inclosa la
 migració de quadres antics. La paritat GPU↔CPU, que ara inclou les imperfeccions, és de 1,55 %.
+
+## Ronda 5 — repintar sobre humit, ombres de contacte, teles escanejades
+
+### "Bultos" en pintar a sobre de pintura humida
+
+Amb el mapa d'alçades (llegit de la GPU) es veien dues causes:
+
+1. **Les pinzellades humides s'apilaven.** On dues pinzellades es creuaven, el gruix es duplicava (porc pla: 100 µm →
+   189 µm), i les estries de totes dues se sumaven en una quadrícula de grumolls. A més, com que el pèl llegeix la tela
+   una mica per davant seu, en apropar-se a pintura humida deixava de pintar massa aviat (una franja prima abans de
+   cada creu) i després ho apilava tot a sobre.
+2. **Un pic a l'inici de cada pinzellada** (fins a 1,2 mm en un punt): els pèls, que van amb retard respecte del
+   mànec, s'amunteguen on el pinzell es posa i hi descarreguen la pintura de cop.
+
+Correccions (GPU i bessó CPU):
+
+- **El pèl carregat "llisca" sobre la pintura humida que ja hi havia** (no sobre la de la mateixa pinzellada: l'alçada
+  de la capa es desa en començar cada pinzellada, `strokeBase`). Diposita menys i rasca el que sobresurt del seu camí,
+  tot en proporció al gruix que diposita ell mateix, de manera que funciona igual amb l'espàtula i amb una veladura.
+  La pintura rascada pren el color d'on és el pèl, no el de la tela de davant.
+- **Els pèls premuts aplanen el relleu humit** que tenen a sota abans de dipositar: només queden les marques dels pèls
+  que hi passen ara.
+- **La pintura es transfereix al llarg del camí de cada pèl** (70 %): un pèl que gairebé no es mou diposita poc.
+
+| Mesura (model CPU, porc pla 40 px, 85 %)  | Abans      | Ara       |
+| ----------------------------------------- | ---------- | --------- |
+| Creu de dues pinzellades humides (porc)   | 1,9×       | 1,19×     |
+| Creu (filbert)                            | 2,1×       | 1,49×     |
+| Creu (espàtula)                           | —          | 0,95×     |
+| Quatre passades més sobre la mateixa zona | 1,87×      | 1,21×     |
+| Pic d'inici de pinzellada (filbert/rodó)  | 360/190 µm | 205/95 µm |
+
+### Poca oclusió als marges
+
+L'oclusió només enfosquia la llum ambient (≈ 19 % de la llum total) i arribava a 6 px (< 1 mm). Ara:
+
+- arriba a ~20 px (3 mm) amb una caiguda suau, i els porus entre cerres hi pesen menys que el cos de la pinzellada;
+- enfosqueix també la llum de farciment i la meitat de la principal (és una caixa de llum, no un punt);
+- sobre la tela fa tot l'efecte (l'ombreta que envolta cada pinzellada), però dins la pintura només el 55 %: l'oli és
+  translúcid i la llum s'escampa dins els solcs, i així la pinzellada es llegeix com un cos i no com un camp de forats;
+- les ombres projectades de les crestes arriben a ~20 px amb llum rasant.
+
+### Teles escanejades
+
+Cinc teles a partir de mapes de desplaçament reals (fotogrametria CC0 de Poly Haven i ambientCG): lli cru, lli fi, tela
+pesada, arpillera i paper per a oli. Es treu l'ondulació lenta del drap (una tela muntada és plana) amb un filtre
+passa-alt que respecta la repetició del mosaic, i es normalitza. El shader del substrat les mostreja amb la mateixa
+imprimació, absorció i imperfeccions que les generades, desplaçades segons la llavor de cada quadre.
+
+### Panell
+
+«Canvas & light» és un sol full darrere d'un sol botó del dock: textura, color de la imprimació, imperfeccions, llum,
+relleu i format. El calaix de la dreta queda només per a les capes.
+
+### Proves
+
+Test nou al navegador amb GPU: dues pinzellades humides es creuen sobre una tela escanejada, el gruix a la creu queda
+per sota d'1,4× el d'una sola pinzellada i la GPU i la CPU coincideixen (0,70 % de diferència mitjana). Paritat de la
+pinzellada de referència: 1,68 %.

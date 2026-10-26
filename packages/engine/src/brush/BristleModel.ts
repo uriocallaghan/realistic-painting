@@ -468,6 +468,21 @@ export interface CanvasSample {
    * hairs lift paint the canvas does not have and a scrubbed spot grows without bound.
    */
   pickupCap?: number;
+  /**
+   * Wet film under the hair (µm) that was there before this stroke began: what the hair rides on and scrapes.
+   * The stroke's own fresh paint is left out, or every batch would see the film the batch before it laid and
+   * the stroke would print a stripe per batch. Defaults to the wet film at the sample.
+   */
+  underFilm?: number;
+  /** Wet film under the hair now (µm), this stroke's paint included. Defaults to the wet film at the sample. */
+  hereFilm?: number;
+  /**
+   * Canvas area one contact's paint spreads over in this batch, px²: its footprint over the batch's contact
+   * overlap. A deposit over it is the film this hair lays (the thickness it rides at).
+   */
+  spread?: number;
+  /** Paint under the hair (the film it scrapes): colour, wetness and hiding. Defaults to the sample's. */
+  under?: { pigment: [number, number, number]; wet: number; hiding: number };
 }
 
 export interface LoadStepResult {
@@ -505,19 +520,42 @@ export function stepLoad(
   const free = Math.max(0, tipCap * TIP_OVERFILL - state.tipMass);
   const wetHeight = canvas.height * canvas.wet;
   const fill = Math.min(1, Math.max(0, state.tipMass / tipCap));
-  let pickup = preset.pickupRate * (1 + 2 * (1 - fill)) * f * ds * wetHeight;
-  pickup = Math.min(pickup, free, canvas.pickupCap ?? wetHeight * 0.5);
+  // A loaded tip rides on the wet film that was already there: it lays less
+  // of its own paint and scrapes up what stands proud of its path, so a
+  // second stroke over wet paint drags it along instead of stacking on it.
+  const under = canvas.underFilm ?? wetHeight;
+  // The film this hair lays now, µm: a hair rides on wet paint thicker than
+  // its own film. Relative, so a knife's slab and a sable's glaze behave alike.
+  const own = (state.tipMass * preset.depositRate * f * ds) / Math.max(canvas.spread ?? 1, 1e-3);
+  const gap = under / (RIDE_K * own + RIDE_MIN_UM);
+  const ride = gap / (1 + gap);
+  // The hair lifts paint where it is; the wet film ahead only sets what it meets next.
+  const lift = Math.min(wetHeight, canvas.hereFilm ?? wetHeight);
+  const lifted = preset.pickupRate * (1 + 2 * (1 - fill)) * lift * f * ds;
+  // Only paint the tip carries can hold it up: an empty brush (blender, rag)
+  // sinks into the film and lifts it the ordinary way.
+  const scraped = SCRAPE_RATE * ride * fill * under * f * ds;
+  let pickup = Math.min(
+    lifted + scraped,
+    free,
+    canvas.pickupCap ?? Math.max(wetHeight, under) * 0.5,
+  );
   if (pickup > 0) {
-    const m = mix(state.tip, state.tipMass, canvas.pigment, pickup);
-    state.tip = [m[0], m[1], m[2]];
-    state.wet = (state.wet * state.tipMass + canvas.wet * pickup) / (state.tipMass + pickup);
-    state.tipHiding =
-      (state.tipHiding * state.tipMass + canvas.hiding * pickup) / (state.tipMass + pickup);
-    state.tipMass += pickup;
+    // What it lifts looks like the paint it meets; what it scrapes, like the film under it.
+    const share = scraped / Math.max(lifted + scraped, 1e-9);
+    const take = (m: number, pig: RGB, wet: number, hiding: number) => {
+      if (m <= 0) return;
+      const c = mix(state.tip, state.tipMass, pig, m);
+      state.tip = [c[0], c[1], c[2]];
+      state.wet = (state.wet * state.tipMass + wet * m) / (state.tipMass + m);
+      state.tipHiding = (state.tipHiding * state.tipMass + hiding * m) / (state.tipMass + m);
+      state.tipMass += m;
+    };
+    const u = canvas.under ?? canvas;
+    take(pickup * (1 - share), canvas.pigment, canvas.wet, canvas.hiding);
+    take(pickup * share, u.pigment, u.wet, u.hiding);
   } else pickup = 0;
-  // A loaded tip on a thick wet film mostly slides and pushes paint aside
-  // instead of adding to it, so repeated strokes on one spot level off.
-  const slide = 1 / (1 + wetHeight / WET_SLIDE_UM);
+  const slide = 1 / (1 + gap * gap);
   const deposit = Math.min(state.tipMass, state.tipMass * preset.depositRate * f * ds * slide);
   state.tipMass -= deposit;
   return { deposit, pickup };
@@ -525,8 +563,20 @@ export function stepLoad(
 
 export const BRISTLE_STATE_FLOATS = 12;
 
-/** Wet film (µm) on which a tip deposits half as much as on dry canvas. Mirrors bristle_load.wgsl. */
-export const WET_SLIDE_UM = 180;
+/**
+ * Riding on wet paint (bristle_load.wgsl): a hair whose path holds more wet film from earlier strokes than
+ * RIDE_K × the film it lays itself (+ RIDE_MIN_UM) deposits less (slide = 1 / (1 + gap²)) and scrapes the excess
+ * up at SCRAPE_RATE, so crossing or reworking wet paint drags it instead of piling it up.
+ */
+/**
+ * Share of a substep's paint transfer that follows the hair's own travel rather than the pointer's
+ * (bristle_load.wgsl). Hairs lag and pile up where the brush lands; a hair that barely moves lays little,
+ * so touch-downs leave a soft dab instead of a peak.
+ */
+export const HAIR_TRAVEL = 0.7;
+export const RIDE_K = 1.5;
+export const RIDE_MIN_UM = 4;
+export const SCRAPE_RATE = 0.75;
 
 /** Integral of the contact kernel over a footprint of radius r (matches splat_norm in common.wgsl). */
 export function splatArea(r: number): number {

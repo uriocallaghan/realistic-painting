@@ -14,6 +14,7 @@ import {
   SPLAT_FLOATS,
   BRISTLE_STATE_FLOATS,
   contactOverlap,
+  HAIR_TRAVEL,
   MAX_FILM_UM,
   splatArea,
   initialBristleState,
@@ -40,7 +41,14 @@ import type { CanvasSpec } from '@linseed/schema';
 import { DEFAULT_GROUND } from '@linseed/schema';
 
 const TAU = Math.PI * 2;
+/** deposit.wgsl LEVEL_UNDER_BRUSH */
+const LEVEL_UNDER_BRUSH = 0.55;
 const fract = (x: number) => x - Math.floor(x);
+/** WGSL round(): halves go to the even neighbour. */
+const roundEven = (x: number) => {
+  const r = Math.round(x);
+  return Math.abs(x % 1) === 0.5 && r % 2 !== 0 ? r - 1 : r;
+};
 const clamp01 = (x: number) => (x < 0 ? 0 : x > 1 ? 1 : x);
 const mix = (a: number, b: number, t: number) => a + (b - a) * t;
 const smoothstep = (e0: number, e1: number, x: number) => {
@@ -86,6 +94,8 @@ export interface CpuOptions {
   imperfections?: number;
   /** Primed ground colour, sRGB hex. */
   ground?: string;
+  /** Height map of a scanned ground (one byte per texel), as Engine loads from public/textures. */
+  scan?: { width: number; height: number; data: Uint8Array };
   params?: Partial<SimParams>;
   pigment?: PigmentMath;
 }
@@ -117,6 +127,8 @@ export class CpuPipeline {
   readonly substrate: Float32Array;
   /** nx, ny, ao, 0 */
   readonly shade: Float32Array;
+  /** Film height when the current stroke began (Pipeline strokeBase), µm */
+  private readonly base: Float32Array;
   private docTime = 0;
   private capacity = 0;
   private wetUntil = 0;
@@ -155,6 +167,7 @@ export class CpuPipeline {
     this.phys = new Float32Array(n * 4);
     this.substrate = new Float32Array(n * 4);
     this.shade = new Float32Array(n * 4);
+    this.base = new Float32Array(n);
     this.sPaint = new Float32Array(n * 4);
     this.sHeight = new Float32Array(n);
     this.sPhys = new Float32Array(n * 4);
@@ -163,7 +176,28 @@ export class CpuPipeline {
     this.velW = new Float32Array(n);
     this.subMin = new Float32Array(n);
     this.subMax = new Float32Array(n);
+    this.scan = o.scan ?? null;
     this.generateSubstrate();
+  }
+
+  private readonly scan: CpuOptions['scan'] | null;
+
+  /** substrate.wgsl scan_relief: bilinear, wrapping; mid-grey without a scan. */
+  private scanRelief(fx: number, fy: number, scale: number, ox: number, oy: number): number {
+    const sc = this.scan;
+    if (!sc) return 128 / 255;
+    const tx = fx * scale + ox - 0.5;
+    const ty = fy * scale + oy - 0.5;
+    const ix = Math.floor(tx);
+    const iy = Math.floor(ty);
+    const at = (x: number, y: number) =>
+      sc.data[
+        (((y % sc.height) + sc.height) % sc.height) * sc.width +
+          (((x % sc.width) + sc.width) % sc.width)
+      ]! / 255;
+    const u = tx - ix;
+    const v = ty - iy;
+    return mix(mix(at(ix, iy), at(ix + 1, iy), u), mix(at(ix, iy + 1), at(ix + 1, iy + 1), u), v);
   }
 
   /* ---- substrate.wgsl ---------------------------------------------- */
@@ -174,6 +208,7 @@ export class CpuPipeline {
     const gesso = pr.gesso;
     const presetIndex = SUBSTRATE_INDEX[this.spec.substratePreset];
     const k = this.spec.imperfections ?? 0;
+    const scanScale = ((pr.scanScale ?? 1) * this.pxPitch) / 150;
     for (let py = 0; py < this.h; py++) {
       for (let px = 0; px < this.w; px++) {
         const fx = px + 0.5;
@@ -200,6 +235,9 @@ export class CpuPipeline {
         }
         const fiber = hash21(fx + seed, fy + seed);
         relief += (fiber - 0.5) * 0.08;
+        if (presetIndex === 6)
+          relief =
+            this.scanRelief(fx, fy, scanScale, seed * 13.7, seed * 7.3) + (fiber - 0.5) * 0.03;
         relief = mix(relief, Math.max(relief, gesso * 0.75), gesso);
         if (presetIndex === 3)
           relief = 0.5 + (vnoise(fx / 5 + seed, fy / 5 + seed) - 0.5) * 0.1 + (fiber - 0.5) * 0.03;
@@ -214,7 +252,7 @@ export class CpuPipeline {
           pr.absorb +
           (vnoise(fx / 23 + seed * 7, fy / 23 + seed * 7) - 0.5) * 0.4 +
           (vnoise(fx / 3 + seed, fy / 3 + seed) - 0.5) * 0.1;
-        let tone = fiber;
+        let tone = presetIndex === 6 ? mix(fiber, relief, 0.5) : fiber;
         if (k > 0) {
           const ang = seed * 1.7;
           const dx = Math.cos(ang),
@@ -224,7 +262,7 @@ export class CpuPipeline {
           const streak = vnoise(along / 160 + seed * 5, across / 7 + seed * 5) - 0.5;
           relief += k * 0.22 * streak;
           absorb += k * 0.2 * streak;
-          const woven = presetIndex === 3 || presetIndex === 5 ? 0 : 1;
+          const woven = presetIndex === 3 || presetIndex === 5 || presetIndex === 6 ? 0 : 1;
           const slub = smoothstep(
             0.86,
             0.97,
@@ -238,7 +276,7 @@ export class CpuPipeline {
             hash21(Math.floor(fx / 2) + seed * 0.37, Math.floor(fy / 2) + seed * 0.37) >= 0.9985
               ? 1
               : 0;
-          tone = mix(fiber, stain, k * 0.6) * (1 - speck * k * 0.8);
+          tone = mix(tone, stain, k * 0.6) * (1 - speck * k * 0.8);
         }
         relief = clamp01(relief);
         const o = (py * this.w + px) * 4;
@@ -256,6 +294,7 @@ export class CpuPipeline {
 
   /* ---- a whole stroke through the batch pipeline ------------------- */
   stroke(s: StrokeSpec): void {
+    this.base.set(this.height);
     const sim = new BrushSimulator(s.preset, s.size, s.seed ?? 1);
     const first = s.samples[0]!;
     sim.begin(first.x, first.y, first.azimuth);
@@ -310,12 +349,21 @@ export class CpuPipeline {
         const o = s * SPLAT_FLOATS;
         const force = Math.min(g[o + 3]!, 1.5);
         const speed = Math.hypot(g[o + 4]!, g[o + 5]!);
-        const ds = steps[g[o + 7]!]!.ds * (0.55 + 0.45 / (1 + speed / 1200));
+        const st0 = steps[g[o + 7]!]!;
+        // bristle_load.wgsl: paint transfers along the hair's own path.
+        const travel = speed * Math.min(Math.max(st0.dt, 0.00025), 0.004);
+        const ds =
+          mix(st0.ds, Math.min(travel, st0.ds), HAIR_TRAVEL) * (0.55 + 0.45 / (1 + speed / 1200));
         // bristle_load.wgsl: read the canvas where the brush meets it, ahead of the hair.
         const lead = speed > 1 ? splatLead(g[o + 6]!) / Math.max(speed, 1e-3) : 0;
         const px = Math.min(this.w - 1, Math.max(0, Math.floor(g[o]! + g[o + 4]! * lead)));
         const py = Math.min(this.h - 1, Math.max(0, Math.floor(g[o + 1]! + g[o + 5]! * lead)));
         const q = py * this.w + px;
+        // Under the hair itself: the wet film that predates this stroke.
+        const hx = Math.min(this.w - 1, Math.max(0, Math.floor(g[o]!)));
+        const hy = Math.min(this.h - 1, Math.max(0, Math.floor(g[o + 1]!)));
+        const hq = hy * this.w + hx;
+        const under = Math.min(this.base[hq]!, this.height[hq]!) * this.phys[hq * 4]!;
         const r = stepLoad(
           st,
           preset,
@@ -327,7 +375,17 @@ export class CpuPipeline {
             wet: this.phys[q * 4]!,
             pigment: [this.paint[q * 4]!, this.paint[q * 4 + 1]!, this.paint[q * 4 + 2]!],
             hiding: this.phys[q * 4 + 3]!,
-            pickupCap: (this.height[q]! * this.phys[q * 4]! * splatArea(g[o + 2]!) * 0.5) / overlap,
+            pickupCap:
+              (Math.max(this.height[q]! * this.phys[q * 4]!, under) * splatArea(g[o + 2]!) * 0.5) /
+              overlap,
+            underFilm: under,
+            hereFilm: this.height[hq]! * this.phys[hq * 4]!,
+            spread: splatArea(g[o + 2]!) / overlap,
+            under: {
+              pigment: [this.paint[hq * 4]!, this.paint[hq * 4 + 1]!, this.paint[hq * 4 + 2]!],
+              wet: this.phys[hq * 4]!,
+              hiding: this.phys[hq * 4 + 3]!,
+            },
           },
           this.pigment.mix,
         );
@@ -362,6 +420,7 @@ export class CpuPipeline {
     const P = this.paint;
     const H = this.height;
     const Q = this.phys;
+    this.levelUnderBrush(g, count);
     for (let s = 0; s < count; s++) {
       const o = s * SPLAT_FLOATS;
       const x = g[o]!;
@@ -443,6 +502,72 @@ export class CpuPipeline {
 
     if (this.params.passes.displace) this.displace(g, count, dt, steps.length);
     if (this.params.passes.mixwet) this.mixwet(g, count);
+  }
+
+  /**
+   * deposit.wgsl level_under_brush: before this batch deposits, the pressed
+   * hairs flatten the wet relief under them (mean of the wet film on two rings,
+   * read from the state before the batch).
+   */
+  private levelUnderBrush(g: Float32Array, count: number): void {
+    const { w, h } = this;
+    const fmax = this.velW;
+    fmax.fill(0);
+    let bx0 = w,
+      by0 = h,
+      bx1 = -1,
+      by1 = -1;
+    for (let s = 0; s < count; s++) {
+      const o = s * SPLAT_FLOATS;
+      const x = g[o]!;
+      const y = g[o + 1]!;
+      const r = g[o + 2]!;
+      const f = Math.min(g[o + 3]!, 1.5);
+      const x0 = Math.max(0, Math.floor(x - r));
+      const x1 = Math.min(w - 1, Math.ceil(x + r));
+      const y0 = Math.max(0, Math.floor(y - r));
+      const y1 = Math.min(h - 1, Math.ceil(y + r));
+      bx0 = Math.min(bx0, x0);
+      by0 = Math.min(by0, y0);
+      bx1 = Math.max(bx1, x1);
+      by1 = Math.max(by1, y1);
+      for (let py = y0; py <= y1; py++)
+        for (let px = x0; px <= x1; px++) {
+          const dx = px + 0.5 - x;
+          const dy = py + 0.5 - y;
+          if (dx * dx + dy * dy < r * r) {
+            const q = py * w + px;
+            if (f > fmax[q]!) fmax[q] = f;
+          }
+        }
+    }
+    if (bx1 < bx0) return;
+    this.snapshot();
+    const sH = this.sHeight;
+    const sQ = this.sPhys;
+    const plastic = (wet: number) => clamp01(wet * 2.5);
+    for (let py = by0; py <= by1; py++)
+      for (let px = bx0; px <= bx1; px++) {
+        const q = py * w + px;
+        const hq = sH[q]!;
+        const k0 = LEVEL_UNDER_BRUSH * Math.min(fmax[q]!, 1) * plastic(sQ[q * 4]!);
+        if (k0 < 1e-3 || hq < 0.5) continue;
+        let sum = 0;
+        let ws = 0;
+        for (let d = 0; d < 8; d++) {
+          const ang = (d * TAU) / 8;
+          for (let ring = 1; ring <= 2; ring++) {
+            const qx = Math.min(w - 1, Math.max(0, px + Math.round(Math.cos(ang) * ring * 2)));
+            const qy = Math.min(h - 1, Math.max(0, py + Math.round(Math.sin(ang) * ring * 2)));
+            const qq = qy * w + qx;
+            const wq = plastic(sQ[qq * 4]!);
+            sum += sH[qq]! * wq;
+            ws += wq;
+          }
+        }
+        if (ws < 1e-3) continue;
+        this.height[q] = mix(hq, sum / ws, (k0 * ws) / 16);
+      }
   }
 
   private mobile(q: number, Q: Float32Array): number {
@@ -695,17 +820,19 @@ export class CpuPipeline {
           const cx = Math.cos(ang),
             cy = Math.sin(ang);
           let horizon = 0;
-          for (let s = 1; s <= 3; s++) {
-            const dist = s * 2;
-            const hs = this.totalHeight(px + Math.round(cx * dist), py + Math.round(cy * dist));
-            horizon = Math.max(horizon, (hs - h11) / (dist * pitch));
+          for (let s = 0; s < 7; s++) {
+            const dist = 1.5 * Math.pow(1.55, s);
+            const hs = this.totalHeight(px + roundEven(cx * dist), py + roundEven(cy * dist));
+            const slope = (hs - h11) / (dist * pitch);
+            const fall = (1 - (dist / 22) * (dist / 22)) * (0.4 + 0.6 * smoothstep(1, 6, dist));
+            horizon = Math.max(horizon, (slope / Math.sqrt(1 + slope * slope)) * fall);
           }
-          occ += horizon / Math.sqrt(1 + horizon * horizon);
+          occ += horizon;
         }
         const o = (py * this.w + px) * 4;
         S[o] = -dx / len;
         S[o + 1] = -dy / len;
-        S[o + 2] = clamp01(1 - (occ / 8) * 0.75);
+        S[o + 2] = clamp01(1 - (occ / 8) * 1.5);
         S[o + 3] = 0;
       }
     }
@@ -796,7 +923,8 @@ export class CpuPipeline {
       const nx = S[q * 4]!,
         ny = S[q * 4 + 1]!;
       const nz = Math.sqrt(Math.max(0, 1 - nx * nx - ny * ny));
-      const ao = clamp01(1 - (1 - S[q * 4 + 2]!) * aoK);
+      const aoRaw = clamp01(1 - (1 - S[q * 4 + 2]!) * aoK);
+      const ao = mix(aoRaw, 1 - (1 - aoRaw) * 0.55, cov);
       let r = 0,
         g = 0,
         b = 0;
@@ -863,8 +991,8 @@ export class CpuPipeline {
             const px = q % this.w;
             const py = Math.floor(q / this.w);
             let occ = 0;
-            for (let i = 1; i <= 4; i++) {
-              const dist = i * 1.5;
+            for (let i = 0; i < 7; i++) {
+              const dist = 1.5 * Math.pow(1.55, i);
               const sx = Math.min(this.w - 1, Math.max(0, Math.floor(px + 0.5 + dx * dist)));
               const sy = Math.min(this.h - 1, Math.max(0, Math.floor(py + 0.5 + dy * dist)));
               const rise =
@@ -887,9 +1015,9 @@ export class CpuPipeline {
         const c = alb.map(
           (al) =>
             (al * amb +
-              al * wrapNl(nx * lx + ny * ly + nz * lz, wrapK) * i0s +
+              al * wrapNl(nx * lx + ny * ly + nz * lz, wrapK) * i0s * mix(1, ao, 0.5) +
               k0.s * i0s * 0.8 * specK +
-              al * wrapNl(nx * fx + ny * fy + nz * fz, wrapK) * i1 +
+              al * wrapNl(nx * fx + ny * fy + nz * fz, wrapK) * i1 * ao +
               k1.s * i1 * 0.3 * specK +
               specEnv) *
             norm *

@@ -23,6 +23,39 @@
 const GROUND: vec3f = vec3f(0.82, 0.78, 0.70);
 // Physical ceiling on the film (µm), mirrors MAX_FILM_UM in BristleModel.ts.
 const MAX_FILM_UM: f32 = 3000.0;
+// How much of the wet relief under a pressed brush is flattened per batch
+// (CpuPipeline LEVEL_UNDER_BRUSH).
+const LEVEL_UNDER_BRUSH: f32 = 0.55;
+
+// How freely a film flows under the brush: fresh oil is a paste that the hairs
+// plough through; drying paint holds its shape.
+fn plastic(wet: f32) -> f32 {
+  return clamp(wet * 2.5, 0.0, 1.0);
+}
+
+// Hairs ploughing through wet paint flatten the ridges and grooves that were
+// there (an earlier stroke's striations, a touch-down blob) instead of piling
+// new relief on top of them: only the marks of the hairs passing now remain.
+// Weighted mean of the wet film on two rings around the pixel, read from the
+// snapshot; dry neighbours do not move, so they do not take part.
+fn level_under_brush(lp: vec2i, h: f32, wet: f32, force: f32) -> f32 {
+  let k0 = LEVEL_UNDER_BRUSH * min(force, 1.0) * plastic(wet);
+  if (k0 < 1e-3 || h < 0.5) { return h; }
+  var sum = 0.0;
+  var wsum = 0.0;
+  for (var d = 0; d < 8; d = d + 1) {
+    let ang = f32(d) * (TAU / 8.0);
+    let dir = vec2f(cos(ang), sin(ang));
+    for (var ring = 1; ring <= 2; ring = ring + 1) {
+      let q = clamp(lp + vec2i(round(dir * f32(ring) * 2.0)), vec2i(0), U.rect.zw - 1);
+      let wq = plastic(textureLoad(physR, q, 0).x);
+      sum = sum + textureLoad(heightR, q, 0).r * wq;
+      wsum = wsum + wq;
+    }
+  }
+  if (wsum < 1e-3) { return h; }
+  return mix(h, sum / wsum, k0 * wsum / 16.0);
+}
 
 @compute @workgroup_size(8, 8, 1)
 fn main(@builtin(global_invocation_id) gid: vec3u) {
@@ -48,6 +81,15 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
   let grooveK = U.params1.w;
   let pc = vec2f(p) + 0.5;
   var touched = false;
+
+  var fmax = 0.0;
+  for (var k = start; k < start + count; k = k + 1u) {
+    let g0 = geom[2u * cellItems[k]];
+    let d = pc - g0.xy;
+    if (dot(d, d) < g0.z * g0.z) { fmax = max(fmax, min(g0.w, 1.5)); }
+  }
+  if (fmax <= 0.0) { return; }
+  h = level_under_brush(lp, h, phys.x, fmax);
 
   for (var k = start; k < start + count; k = k + 1u) {
     let s = cellItems[k];

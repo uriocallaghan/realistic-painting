@@ -40,6 +40,15 @@ export default defineConfig({
       },
       workbox: {
         globPatterns: ['**/*.{js,css,html,svg,png,webmanifest,woff2}'],
+        // Scanned canvas textures (~1 MB each) are fetched when a painting uses one.
+        globIgnores: ['textures/**'],
+        runtimeCaching: [
+          {
+            urlPattern: ({ url }) => url.pathname.startsWith('/textures/'),
+            handler: 'CacheFirst',
+            options: { cacheName: 'canvas-textures', expiration: { maxEntries: 16 } },
+          },
+        ],
         navigateFallback: '/index.html',
         maximumFileSizeToCacheInBytes: 8 * 1024 * 1024,
         cleanupOutdatedCaches: true,

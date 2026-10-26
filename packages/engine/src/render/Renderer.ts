@@ -53,7 +53,6 @@ export interface RenderOptions {
   timingLabel?: string;
 }
 
-
 export function invertView(v: ViewTransform): {
   a: number;
   b: number;

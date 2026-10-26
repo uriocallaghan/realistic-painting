@@ -23,15 +23,21 @@
 @group(0) @binding(7) var<storage, read_write> bstate: array<vec4f>;
 // 2 vec4 per splat: [r, g, b, depositMass], [pickupMass, wet, hiding, tipFill]
 @group(0) @binding(8) var<storage, read_write> sout: array<vec4f>;
-// travel distance of each substep (px)
+// travel distance of each substep (px), then the duration of each substep (s)
 @group(0) @binding(9) var<storage, read> stepDs: array<f32>;
+// height of the active layer when this stroke began (µm)
+@group(0) @binding(10) var baseTex: texture_2d<f32>;
 
 const TIP_FRACTION: f32 = 0.08;   // tip film capacity as a fraction of the brush capacity
 const REFILL_RATE: f32 = 0.25;    // fraction of the tip deficit refilled per px of travel
 const TIP_OVERFILL: f32 = 1.5;    // the tip can hold this much of its capacity when it picks paint up
 const FLOW_FLOOR: f32 = 0.12;     // capillary flow left in a nearly empty reservoir (fraction of REFILL_RATE)
-const TIP_TARGET_MIN: f32 = 0.15;
-const WET_SLIDE_UM: f32 = 180.0;  // wet film on which a tip deposits half as much as on dry canvas // tip film kept by a nearly empty brush (fraction of tip capacity)
+const TIP_TARGET_MIN: f32 = 0.15;  // tip film kept by a nearly empty brush (fraction of tip capacity)
+// Riding on wet paint (BristleModel.ts RIDE_K, RIDE_MIN_UM, SCRAPE_RATE).
+const HAIR_TRAVEL: f32 = 0.7;
+const RIDE_K: f32 = 1.5;
+const RIDE_MIN_UM: f32 = 4.0;
+const SCRAPE_RATE: f32 = 0.75;
 
 @compute @workgroup_size(64, 1, 1)
 fn main(@builtin(global_invocation_id) gid: vec3u) {
@@ -64,7 +70,12 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     // A viscous film transfers less when the contact is brief: fast strokes
     // lay thinner paint and pick up less (rate-dependent transfer).
     let speed = length(g1.xy);
-    let ds = stepDs[u32(g1.w)] * (0.55 + 0.45 / (1.0 + speed / 1200.0));
+    // Paint transfers along the hair's own path: hairs lag and bunch where
+    // the brush lands, and one that barely moves lays little (BristleModel HAIR_TRAVEL).
+    let si = u32(g1.w);
+    let stDs = stepDs[si];
+    let travel = speed * clamp(stepDs[arrayLength(&stepDs) / 2u + si], 0.00025, 0.004);
+    let ds = mix(stDs, min(travel, stDs), HAIR_TRAVEL) * (0.55 + 0.45 / (1.0 + speed / 1200.0));
     // The brush meets the canvas at the front of its footprint. Reading there
     // (not under the hair, where this stroke's own front rows laid paint a
     // moment ago) keeps every batch boundary from re-reading fresh paint.
@@ -96,23 +107,55 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     // A tip with little paint on it scrapes: it lifts wet paint far more
     // readily than a loaded one (which mostly slides on its own film).
     let fill = clamp(tipMass / tipCap, 0.0, 1.0);
-    var pickup = pickupRate * (1.0 + 2.0 * (1.0 - fill)) * force * ds * wetHeight;
+    // Under the hair itself: the film there now, and the part of it that
+    // predates this stroke. Leaving the stroke's own fresh paint out keeps
+    // every batch from riding on what the batch before it laid.
+    let hp = clamp(vec2i(floor(g0.xy)), vec2i(0), U.canvas.xy - 1);
+    let hh = textureLoad(heightTex, hp, 0).r;
+    let hphys = textureLoad(physTex, hp, 0);
+    let here = hh * hphys.x;
+    let under = min(textureLoad(baseTex, hp, 0).r, hh) * hphys.x;
+    // A loaded tip rides on the wet film that was already there: it lays less
+    // of its own paint and scrapes up what stands proud of its path, so a
+    // second stroke over wet paint drags it along instead of stacking on it.
+    // Relative to the film this hair lays itself, so a knife's slab and a
+    // sable's glaze behave alike.
+    let spread = splat_norm(g0.z) / max(U.params0.w, 1.0);
+    let own = tipMass * depositRate * force * ds / max(spread, 1e-3);
+    let gap = under / (RIDE_K * own + RIDE_MIN_UM);
+    let ride = gap / (1.0 + gap);
+    // The hair lifts paint where it is; the wet film ahead only sets what it meets next.
+    let lifted = pickupRate * (1.0 + 2.0 * (1.0 - fill)) * min(wetHeight, here) * force * ds;
+    // Only paint the tip carries can hold it up: an empty brush (blender, rag)
+    // sinks into the film and lifts it the ordinary way.
+    let scraped = SCRAPE_RATE * ride * fill * under * force * ds;
     // Mass-conserving cap: every contact of this batch reads the same canvas,
     // so the wet paint under the footprint is shared by the batch's overlap.
-    let pickupCap = wetHeight * splat_norm(g0.z) * 0.5 / max(U.params0.w, 1.0);
-    pickup = min(pickup, min(free, pickupCap));
+    let pickupCap = max(wetHeight, under) * splat_norm(g0.z) * 0.5 / max(U.params0.w, 1.0);
+    var pickup = min(lifted + scraped, min(free, pickupCap));
     if (pickup > 0.0) {
-      tip = pig_mix(tip, tipMass, cp.rgb, pickup);
-      wet = (wet * tipMass + cphys.x * pickup) / (tipMass + pickup);
-      tipHiding = (tipHiding * tipMass + cphys.w * pickup) / (tipMass + pickup);
-      tipMass = tipMass + pickup;
+      // What it lifts looks like the paint it meets; what it scrapes, like the film under it.
+      let share = scraped / max(lifted + scraped, 1e-9);
+      let mLift = pickup * (1.0 - share);
+      if (mLift > 0.0) {
+        tip = pig_mix(tip, tipMass, cp.rgb, mLift);
+        wet = (wet * tipMass + cphys.x * mLift) / (tipMass + mLift);
+        tipHiding = (tipHiding * tipMass + cphys.w * mLift) / (tipMass + mLift);
+        tipMass = tipMass + mLift;
+      }
+      let mScrape = pickup * share;
+      if (mScrape > 0.0) {
+        let hpaint = textureLoad(paintTex, hp, 0);
+        tip = pig_mix(tip, tipMass, hpaint.rgb, mScrape);
+        wet = (wet * tipMass + hphys.x * mScrape) / (tipMass + mScrape);
+        tipHiding = (tipHiding * tipMass + hphys.w * mScrape) / (tipMass + mScrape);
+        tipMass = tipMass + mScrape;
+      }
     } else {
       pickup = 0.0;
     }
     // Deposit from the tip; depletion is the reservoir running out.
-    // A loaded tip on a thick wet film mostly slides and pushes paint aside
-    // instead of adding to it, so repeated strokes on one spot level off.
-    let slide = 1.0 / (1.0 + wetHeight / WET_SLIDE_UM);
+    let slide = 1.0 / (1.0 + gap * gap);
     let deposit = min(tipMass, tipMass * depositRate * force * ds * slide);
     tipMass = tipMass - deposit;
 

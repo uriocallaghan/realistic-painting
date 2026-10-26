@@ -13,6 +13,7 @@ import type {
   ComputePipeline,
   GpuBackend,
   GpuBuffer,
+  GpuTexture,
 } from '../gpu/Backend';
 import { composeShader } from '../gpu/ShaderCatalog';
 import type { PigmentModel } from '../pigment/PigmentModel';
@@ -31,15 +32,15 @@ const MAX_CELLS = (1024 / CELL_SIZE) * (1024 / CELL_SIZE);
 const MAX_CELL_ITEMS = MAX_SPLATS * 16;
 /** halo around the contact bbox: displacement (3 px) + mixing (1 px) + kernel growth */
 const SIM_HALO = 6;
-/** shade needs the Sobel ring plus the AO radius */
-const SHADE_HALO = 8;
+/** shade needs the Sobel ring plus the AO reach (shade.wgsl: 1.5 × 1.55⁶ ≈ 21 px) */
+const SHADE_HALO = 22;
 
 export interface BatchInput {
   /** [x, y, r, force, vx, vy, bristle, substep] × count */
   geom: Float32Array;
   count: number;
   bbox: { x0: number; y0: number; x1: number; y1: number };
-  /** travel distance per substep index */
+  /** travel distance per substep index, then the duration of each (MAX_SUBSTEPS_PER_BATCH apart) */
   stepDs: Float32Array;
   bristleCount: number;
   /** seconds covered by this batch */
@@ -70,6 +71,9 @@ export class Pipeline {
   private readonly uI32 = new Int32Array(this.uniformData, 0, 8);
   private readonly uF32 = new Float32Array(this.uniformData, 32, 20);
   private readonly substrateUniform: GpuBuffer;
+  /** Scanned ground height map (setScan) and the mid-grey 1×1 used without one. */
+  private readonly scanFallback: GpuTexture;
+  private scanTex: GpuTexture;
   /** Visual relief settings the shade pass bakes into normals and AO. */
   look = { heightScale: IMPASTO_GAIN, weave: 1 };
 
@@ -130,6 +134,15 @@ export class Pipeline {
       size: 48,
       usage: { uniform: true, copyDst: true },
     });
+    this.scanFallback = b.createTexture({
+      label: 'scan-fallback',
+      width: 1,
+      height: 1,
+      format: 'rgba8unorm',
+      usage: { sampled: true, copyDst: true },
+    });
+    b.writeTexture(this.scanFallback, 0, 0, 1, 1, new Uint8Array([128, 128, 128, 255]), 4);
+    this.scanTex = this.scanFallback;
     this.geom = b.createBuffer({
       label: 'splat-geom',
       size: MAX_SPLATS * SPLAT_FLOATS * 4,
@@ -157,7 +170,7 @@ export class Pipeline {
     });
     this.stepDs = b.createBuffer({
       label: 'step-ds',
-      size: MAX_SUBSTEPS_PER_BATCH * 4,
+      size: MAX_SUBSTEPS_PER_BATCH * 8,
       usage: { storage: true, copyDst: true },
     });
     this.cellStart = b.createBuffer({
@@ -207,6 +220,7 @@ export class Pipeline {
         { binding: 7, kind: 'storage-rw' },
         { binding: 8, kind: 'storage-rw' },
         { binding: 9, kind: 'storage-read' },
+        { binding: 10, kind: 'texture', format: 'r32float' },
       ],
     });
     this.pDeposit = b.createComputePipeline({
@@ -308,6 +322,7 @@ export class Pipeline {
       bindings: [
         { binding: 0, kind: 'uniform' },
         { binding: 1, kind: 'storage-texture-write', format: 'rgba8unorm' },
+        { binding: 2, kind: 'texture', format: 'rgba8unorm' },
       ],
     });
   }
@@ -328,6 +343,7 @@ export class Pipeline {
       { binding: 7, buffer: this.bstate },
       { binding: 8, buffer: this.sout },
       { binding: 9, buffer: this.stepDs },
+      { binding: 10, texture: c.strokeBase },
     ]);
     this.bgDeposit = b.createBindGroup('bg-deposit', this.pDeposit, [
       { binding: 0, buffer: this.uniform },
@@ -423,6 +439,15 @@ export class Pipeline {
     this.backend.writeBuffer(this.uniform, 0, new Uint8Array(this.uniformData));
   }
 
+  /**
+   * The scanned height map the substrate samples for a scanned ground
+   * (rgba8unorm, relief in r). Pass null to fall back to a flat 1×1 map.
+   * The caller owns the texture.
+   */
+  setScan(tex: GpuTexture | null): void {
+    this.scanTex = tex ?? this.scanFallback;
+  }
+
   /** Generate the substrate texture for the current document. */
   generateSubstrate(): void {
     const c = this.canvas;
@@ -435,7 +460,8 @@ export class Pipeline {
       preset.gesso,
       preset.absorb,
       c.spec.imperfections ?? 0,
-      0,
+      // Scans are measured at 150 µm per canvas pixel.
+      ((preset.scanScale ?? 1) * c.spec.pxPitchUm) / 150,
       0,
       0,
     ]);
@@ -443,6 +469,7 @@ export class Pipeline {
     const bg = this.backend.createBindGroup('bg-substrate', this.pSubstrate, [
       { binding: 0, buffer: this.substrateUniform },
       { binding: 1, texture: c.substrate },
+      { binding: 2, texture: this.scanTex },
     ]);
     const rec = this.backend.beginCommands('substrate');
     rec.compute(
@@ -477,6 +504,10 @@ export class Pipeline {
     this.brush = brush;
     this.brushSize = size;
     this.backend.writeBuffer(this.bstate, 0, bristleState);
+    // The film the stroke finds: hairs ride on it and scrape it (bristle_load.wgsl).
+    const rec = this.backend.beginCommands('stroke-base');
+    this.canvas.captureStrokeBase(rec);
+    void rec.submit();
   }
 
   endStroke(): void {
@@ -694,5 +725,6 @@ export class Pipeline {
       this.cellItems,
     ])
       b.destroy();
+    this.scanFallback.destroy();
   }
 }

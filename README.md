@@ -79,3 +79,10 @@ Since v0.5.0 the engine has run on a real GPU (Apple Metal, Chrome on a Mac): th
 ## Licence
 
 Private project — all rights reserved (no licence granted yet).
+
+### Third-party assets
+
+The scanned canvas textures in `packages/app/public/textures/` are baked
+(`node packages/tools/make-canvas-textures.mjs <folder>`) from CC0 displacement maps:
+[Rough Linen, Hessian 380 and Hessian 230](https://polyhaven.com/textures) by Poly Haven, and
+[Fabric036 and Paper001](https://ambientcg.com) by ambientCG. CC0 asks for no attribution; it is given anyway.

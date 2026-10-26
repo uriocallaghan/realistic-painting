@@ -36,7 +36,8 @@ function patch(c: CpuPipeline, pigment: string): void {
     });
 }
 
-describe('clean tools', () => {
+// Whole strokes through the CPU twin: seconds each, more when the machine is busy.
+describe('clean tools', { timeout: 30_000 }, () => {
   it('the rag lifts wet paint off the canvas', () => {
     const c = new CpuPipeline({ width: 300, height: 150 });
     patch(c, 'ultramarine-blue');

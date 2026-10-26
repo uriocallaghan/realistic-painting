@@ -150,8 +150,8 @@ export function Dock(p: {
         className="tool compact"
         aria-pressed={p.active === 'light'}
         onClick={() => p.onPick('light')}
-        aria-label="Light and surface"
-        title="Light & surface: impasto, gloss, shadows"
+        aria-label="Canvas and light"
+        title="Canvas & light: texture, ground, lamp, relief"
         data-testid="surface-button"
       >
         <span className="ic">

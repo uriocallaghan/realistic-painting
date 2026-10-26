@@ -2,7 +2,8 @@
 // #include "layers.wgsl"
 // Builds the shading buffer for the processed region (+ halo): surface normal
 // from the physical height field (every visible paint layer + visible weave)
-// and a horizon-based ambient occlusion term. Runs only on dirty regions.
+// and a horizon-based ambient occlusion term. Runs only on dirty regions
+// (Pipeline SHADE_HALO covers the AO reach).
 //   shade = (nx, ny, ao, paint height of the whole stack in µm) in rgba16float
 
 @group(0) @binding(0) var<uniform> U: FrameUniforms;
@@ -10,6 +11,11 @@
 @group(0) @binding(2) var<uniform> S: LayerStack;
 @group(0) @binding(3) var substrateTex: texture_2d<f32>;
 @group(0) @binding(4) var shadeOut: texture_storage_2d<rgba16float, write>;
+
+// Ambient occlusion reach (px) and strength; mirrored in CpuPipeline.computeShade.
+const AO_STEPS: i32 = 7;
+const AO_RADIUS: f32 = 22.0;
+const AO_GAIN: f32 = 1.5;
 
 // Paint stacked on this pixel, µm: every visible layer, faded layers count less.
 fn stack_height(q: vec2i) -> f32 {
@@ -59,22 +65,27 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
   let dy = mix(sdy, cdy, 0.65);
   let n = normalize(vec3f(-dx, -dy, 1.0));
 
-  // Horizon-based ambient occlusion: 8 directions, 3 steps each.
+  // Horizon-based ambient occlusion: 8 directions, 7 steps each, out to
+  // ~20 px (3 mm) with a soft falloff. The canvas next to a raised stroke
+  // sees less of the room: a soft contact shadow hugs every edge of paint,
+  // and grooves and the valleys between ridges darken.
   var occ = 0.0;
   for (var d = 0; d < 8; d = d + 1) {
     let ang = f32(d) * (TAU / 8.0);
     let dir = vec2f(cos(ang), sin(ang));
     var horizon = 0.0;
-    for (var s = 1; s <= 3; s = s + 1) {
-      let dist = f32(s) * 2.0;
+    for (var s = 0; s < AO_STEPS; s = s + 1) {
+      let dist = 1.5 * pow(1.55, f32(s));
       let sp = p + vec2i(round(dir * dist));
-      let hs = total_height(sp);
-      let slope = (hs - h11) / (dist * pitch);
-      horizon = max(horizon, slope);
+      let slope = (total_height(sp) - h11) / (dist * pitch);
+      // Hair-scale pits count less than the body of a stroke: the contact
+      // shadow should read, not every gap between bristle ridges.
+      let fall = (1.0 - (dist / AO_RADIUS) * (dist / AO_RADIUS)) * (0.4 + 0.6 * smoothstep(1.0, 6.0, dist));
+      horizon = max(horizon, slope / sqrt(1.0 + slope * slope) * fall);
     }
-    occ = occ + horizon / sqrt(1.0 + horizon * horizon);
+    occ = occ + horizon;
   }
-  let ao = clamp(1.0 - (occ / 8.0) * 0.75, 0.0, 1.0);
+  let ao = clamp(1.0 - (occ / 8.0) * AO_GAIN, 0.0, 1.0);
 
   textureStore(shadeOut, p, vec4f(n.x, n.y, ao, stack_height(p)));
 }

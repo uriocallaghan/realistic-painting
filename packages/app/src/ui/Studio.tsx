@@ -23,7 +23,8 @@ import { exportPng } from './exportPng';
 import { BrushCursor } from './BrushCursor';
 import { Diagnostics } from './Diagnostics';
 import { ColourPicker } from './ColourPicker';
-import { SidePanel, type CanvasFormat } from './SidePanel';
+import { SidePanel } from './SidePanel';
+import type { CanvasFormat } from './CanvasSettings';
 import { paintStroke, playScene, sceneById } from '../lab/scenes';
 
 export interface BrushState {
@@ -655,7 +656,7 @@ export function Studio({
           setEditing(null);
           setMix(false);
           setInspector((cur) => (cur === k ? null : k));
-          // Light & surface docks on the right too.
+          // Canvas & light docks on the right too.
           if (k === 'light') setSideOpen(false);
         }}
         onColour={pickColour}
@@ -688,6 +689,7 @@ export function Studio({
           setPalette={setPalette}
           onMix={() => setMix(true)}
           engine={engine}
+          onNewCanvas={onNewCanvas}
           onClose={() => setInspector(null)}
         />
       )}
@@ -702,7 +704,6 @@ export function Studio({
             setInspector((cur) => (cur === 'light' ? null : cur));
           }
         }}
-        onNewCanvas={onNewCanvas}
       />
       <BrushCursor ref={cursorRef} />
       {diagOpen && (

@@ -74,6 +74,12 @@ export const CanvasSpecSchema = z.object({
     'jute-coarse',
     'oil-paper',
     'panel-smooth',
+    // Photogrammetry scans of real fabrics and paper (CC0), sampled from height maps.
+    'scan-linen-raw',
+    'scan-linen-fine',
+    'scan-canvas-heavy',
+    'scan-burlap',
+    'scan-paper',
   ]),
   substrateSeed: z.number().int(),
   /** Colour of the primed ground, sRGB hex. Default: white-primed linen. */

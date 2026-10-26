@@ -1,18 +1,10 @@
 import { useEffect, useState } from 'react';
 import type { DocumentSummary, Engine, Persistence } from '@linseed/engine';
-import { SUBSTRATE_PRESETS } from '@linseed/engine';
 import type { CanvasSpec } from '@linseed/schema';
+import { SUBSTRATE_NAMES } from './CanvasSettings';
 import { Icons } from './icons';
 
 type SubstrateId = CanvasSpec['substratePreset'];
-const SUBSTRATE_LABELS: Record<SubstrateId, string> = {
-  'linen-fine': 'Fine linen',
-  'linen-medium': 'Medium linen',
-  'cotton-coarse': 'Coarse cotton',
-  'jute-coarse': 'Jute',
-  'oil-paper': 'Oil paper',
-  'panel-smooth': 'Smooth panel',
-};
 
 export interface NewPaintingSpec {
   title: string;
@@ -100,9 +92,9 @@ export function Menu(p: {
           <div className="field">
             <span>Surface</span>
             <div className="segment wrap">
-              {(Object.keys(SUBSTRATE_PRESETS) as SubstrateId[]).map((id) => (
+              {(Object.keys(SUBSTRATE_NAMES) as SubstrateId[]).map((id) => (
                 <button key={id} aria-pressed={substrate === id} onClick={() => setSubstrate(id)}>
-                  {SUBSTRATE_LABELS[id]}
+                  {SUBSTRATE_NAMES[id]}
                 </button>
               ))}
             </div>

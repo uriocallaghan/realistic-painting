@@ -35,6 +35,10 @@ struct RenderUniforms {
 
 // The primed ground every layer's film colour was computed over (deposit.wgsl GROUND).
 const GROUND_REF: vec3f = vec3f(0.82, 0.78, 0.70);
+// Share of the key light that ambient occlusion also hides (it is a soft box).
+const KEY_AO: f32 = 0.5;
+// How much of the occlusion survives inside the paint film.
+const AO_IN_PAINT: f32 = 0.55;
 
 struct VSOut {
   @builtin(position) pos: vec4f,
@@ -89,17 +93,18 @@ fn ggx_spec(n: vec3f, l: vec3f, v: vec3f, rough: f32, f0: vec3f) -> vec3f {
   return D * G * F / (4.0 * nv * nl + 1e-4) * nl;
 }
 
-// Fraction of the key light reaching a point: march a few steps towards the
-// light over the height field and compare against the light's elevation.
-// Ridges cast short, soft micro-shadows under raking light.
+// Fraction of the key light reaching a point: march towards the light over
+// the height field (steps grow out to ~20 px) and compare against the
+// light's elevation. Ridges and the edges of thick strokes cast soft shadows
+// onto the canvas; under raking light they reach several millimetres.
 fn key_shadow(c: vec2f, h0: f32, l: vec3f, pitch: f32) -> f32 {
   let horiz = length(l.xy);
   if (horiz < 1e-3) { return 1.0; }
   let dir = l.xy / horiz;
   let tanEl = l.z / horiz;
   var occ = 0.0;
-  for (var i = 1; i <= 4; i = i + 1) {
-    let dist = f32(i) * 1.5;
+  for (var i = 0; i < 7; i = i + 1) {
+    let dist = 1.5 * pow(1.55, f32(i));
     let sp = clamp(vec2i(floor(c + dir * dist)), vec2i(0), vec2i(U.canvas.xy) - 1);
     let hs = textureLoad(shadeTex, sp, 0).w;
     let rise = (hs - h0) * U.surface.x / (dist * pitch);
@@ -197,7 +202,11 @@ fn fs_main(in: VSOut) -> @location(0) vec4f {
   let mode = U.mode.x;
   let n2 = shade.xy;
   let n = normalize(vec3f(n2, sqrt(max(0.0, 1.0 - dot(n2, n2)))));
-  let ao = clamp(1.0 - (1.0 - shade.z) * U.surface.z, 0.0, 1.0);
+  // Occlusion darkens the bare canvas fully (the soft shadow hugging every
+  // stroke) but less inside the film: oil is translucent and light scatters
+  // into its grooves, so a stroke reads as a body, not as a field of pits.
+  let aoRaw = clamp(1.0 - (1.0 - shade.z) * U.surface.z, 0.0, 1.0);
+  let ao = mix(aoRaw, 1.0 - (1.0 - aoRaw) * AO_IN_PAINT, cov);
 
   if (mode == 1u) {
     // Height: 0..400 µm ramp with 25 µm contour ticks.
@@ -232,12 +241,15 @@ fn fs_main(in: VSOut) -> @location(0) vec4f {
 
   let l0 = U.light0.xyz;
   let i0 = U.light0.w * key_shadow(c, h, l0, U.canvas.z);
-  let diff0 = albedo * wrap_nl(dot(n, l0), wrapK) * i0;
+  // The key is a soft box, not a point: nearby relief hides part of it too,
+  // which grounds every stroke with a soft contact shadow.
+  let diff0 = albedo * wrap_nl(dot(n, l0), wrapK) * i0 * mix(1.0, ao, KEY_AO);
   let spec0 = ggx_spec(n, l0, v, rough, f0) * i0 * 0.8 * specK;
 
+  // The fill is the room's bounce light: as occluded as the ambient.
   let l1 = U.light1.xyz;
   let i1 = U.light1.w;
-  let diff1 = albedo * wrap_nl(dot(n, l1), wrapK) * i1;
+  let diff1 = albedo * wrap_nl(dot(n, l1), wrapK) * i1 * ao;
   let spec1 = ggx_spec(n, l1, v, max(rough, 0.25), f0) * i1 * 0.3 * specK;
 
   // Soft overhead ambient, occluded by the relief.
