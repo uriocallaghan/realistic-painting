@@ -439,6 +439,16 @@ export class CpuPipeline {
         (0.6 + 0.4 * (1 - fill));
       return Math.max(0, 1 + a * (2 * smoothstep(0.3, 0.7, n) - 1));
     };
+    // deposit.wgsl dry_grain
+    const tooth = preset.tooth;
+    const dryness = Math.max(tooth, 0);
+    const dryGrain = (px: number, py: number) => {
+      if (tooth <= 0) return 0;
+      const qx = px + 0.5,
+        qy = py + 0.5;
+      const n = 0.65 * vnoise(qx / 1.3, qy / 1.3) + 0.35 * vnoise(qx / 3.1 + 17.1, qy / 3.1 + 5.3);
+      return tooth * 0.8 * (n - 0.5);
+    };
     const sH = this.sHeight;
     const filmRelief = (px: number, py: number) => {
       let sum = 0;
@@ -486,9 +496,11 @@ export class CpuPipeline {
           }
           const burial = clamp01(h / (2 * this.reliefUm + 1));
           const surfaceTop =
-            this.substrate[q * 4]! * (1 - burial) + (0.5 + filmRelief(px, py)) * burial;
-          const thr = 1.1 - 1.3 * fill;
-          const band = (0.15 + 0.08 * Math.max(r - 1, 0)) * (1 + 2 * burial);
+            mix(this.substrate[q * 4]!, 0.5, 0.7 * dryness) * (1 - burial) +
+            (0.5 + filmRelief(px, py)) * burial +
+            dryGrain(px, py);
+          const thr = 1.1 - 1.3 * fill + dryness * (0.85 - 0.75 * force) + Math.min(tooth, 0) * 0.8;
+          const band = (0.15 + 0.08 * Math.max(r - 1, 0)) * (1 + 2 * burial) * (1 + 0.4 * dryness);
           const gate = smoothstep(thr - band, thr + band, surfaceTop);
           const dep = Math.min(
             dep0 * w * gate * crumb(px, py, h, fill),
@@ -514,7 +526,7 @@ export class CpuPipeline {
               pig,
               ((dep + mixDepth) * layerHiding) / scatterLen,
             );
-            cov = 1 - (1 - cov) * Math.exp(-dep / kCov);
+            cov = 1 - (1 - cov) * Math.exp((-dep * (preset.hidingGain ?? 1)) / kCov);
             P[q * 4] = layered[0];
             P[q * 4 + 1] = layered[1];
             P[q * 4 + 2] = layered[2];

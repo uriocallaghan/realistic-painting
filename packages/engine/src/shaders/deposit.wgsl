@@ -46,6 +46,14 @@ fn crumb(pc: vec2f, film: f32, fill: f32) -> f32 {
   return max(0.0, 1.0 + a * (2.0 * smoothstep(0.3, 0.7, n) - 1.0));
 }
 
+// The fine bite of a dry medium (CpuPipeline dryGrain): the paper-like grain a
+// pencil or a pastel leaves even on a smooth ground, about 1–3 px. Zero mean.
+fn dry_grain(pc: vec2f, tooth: f32) -> f32 {
+  if (tooth <= 0.0) { return 0.0; }
+  let n = 0.65 * vnoise(pc / 1.3) + 0.35 * vnoise(pc / 3.1 + vec2f(17.1, 5.3));
+  return tooth * 0.8 * (n - 0.5);
+}
+
 // Height of the film under a pixel against its surroundings (3 px ring of the
 // snapshot), normalised to ±0.5: the hairs ride on the crests of the paint they
 // cross and skip its hollows. Only set paint holds its crests up; fresh paste
@@ -154,14 +162,22 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     // colour sitting on the ridges of the layer below.
     let fill = o1.w;
     let burial = clamp(h / (2.0 * U.params3.z + 1.0), 0.0, 1.0);
-    let surfaceTop = sub.r * (1.0 - burial) + (0.5 + relief) * burial;
-    let thr = 1.1 - 1.3 * fill;
+    // A dry stick (graphite, wax) only rubs off on the peaks of the surface,
+    // whatever it holds, and its own grain breaks the mark finely; pressing
+    // harder pushes it further down into the valleys.
+    // Below zero it is a fluid (ink) that floods the valleys even from a
+    // nearly empty pen.
+    let tooth = U.params5.w;
+    let dryness = max(tooth, 0.0);
+    let weave = mix(sub.r, 0.5, 0.7 * dryness);
+    let surfaceTop = weave * (1.0 - burial) + (0.5 + relief) * burial + dry_grain(pc, tooth);
+    let thr = 1.1 - 1.3 * fill + dryness * (0.85 - 0.75 * force) + min(tooth, 0.0) * 0.8;
     // A wide contact (a knife edge) straddles weave tops and valleys, so its
     // gate is softer than a hair point's. Over a buried, flat film the gate
     // is a gentle ramp in fill rather than a threshold: a sharp threshold
     // makes the tip drain, refill and deposit in pulses (visible as regular
     // bars with rigid, identical hairs).
-    let band = (0.15 + 0.08 * max(r - 1.0, 0.0)) * (1.0 + 2.0 * burial);
+    let band = (0.15 + 0.08 * max(r - 1.0, 0.0)) * (1.0 + 2.0 * burial) * (1.0 + 0.4 * dryness);
     let gate = smoothstep(thr - band, thr + band, surfaceTop);
     // The film never grows past the physical ceiling; the excess stays on the brush.
     let dep = min(o0.w * w * gate * crumb(pc, h, fill), max(0.0, MAX_FILM_UM - h));
@@ -186,7 +202,8 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
       let layerHiding = (o1.z * dep + filmHiding * mixDepth) / max(dep + mixDepth, 1e-4);
       let backing = mix(GROUND, paint.rgb, paint.a);
       let layered = pig_layer(backing, pig, (dep + mixDepth) * layerHiding / scatterLen);
-      let cov = 1.0 - (1.0 - paint.a) * exp(-dep / kCov);
+      // Ink wets the whole surface it touches: a few µm already cover it.
+      let cov = 1.0 - (1.0 - paint.a) * exp(-dep * U.params6.x / kCov);
       paint = vec4f(layered, cov);
       h = hOld + dep;
       var wetNew = clamp((wetOld * hOld + o1.y * dep) / max(h, 1e-4), 0.0, 1.0);

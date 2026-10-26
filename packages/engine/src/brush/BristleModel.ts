@@ -273,8 +273,9 @@ export class BrushSimulator {
     this.lastX = x;
     this.lastY = y;
     this.dist = 0;
-    this.hasTheta = Number.isFinite(azimuth);
-    this.theta = this.hasTheta ? azimuth + Math.PI / 2 : 0;
+    const nib = this.preset.nibAngle;
+    this.hasTheta = nib !== undefined || Number.isFinite(azimuth);
+    this.theta = nib ?? (this.hasTheta ? azimuth + Math.PI / 2 : 0);
     const { u, v, count } = this.layout;
     const c = Math.cos(this.theta + this.bladeSkew);
     const s = Math.sin(this.theta + this.bladeSkew);
@@ -323,7 +324,9 @@ export class BrushSimulator {
       // the (lagged) travel direction so the flat face trails the motion.
       const dx = st.x - this.lastX;
       const dy = st.y - this.lastY;
-      if (Number.isFinite(st.azimuth)) {
+      if (this.preset.nibAngle !== undefined) {
+        // A broad nib is held at one angle to the page whichever way it moves.
+      } else if (Number.isFinite(st.azimuth)) {
         this.theta = st.azimuth + Math.PI / 2;
       } else if (dx * dx + dy * dy > 0.0025) {
         const target = Math.atan2(dy, dx) + Math.PI / 2;
@@ -624,6 +627,9 @@ export function tipTarget(sat: number): number {
 /* Initial per-bristle paint state                                      */
 /* ------------------------------------------------------------------ */
 
+/** Tip film of a solid stick at the start of a stroke, fraction of the tip's capacity. */
+const SOLID_TIP = 0.5;
+
 /**
  * Per-bristle starting pigment and load. Two pigments on one brush are never
  * perfectly mixed: each bristle carries its own ratio (seeded jitter), which
@@ -644,6 +650,8 @@ export function initialBristleState(
   const prim = pigmentById(load.primary);
   const sec = load.secondary ? pigmentById(load.secondary) : null;
   const tipCap = capacity * TIP_FRACTION;
+  // A stick is not dipped: it always lays its whole body.
+  const amount = preset.solid ? 1 : load.amount;
   for (let i = 0; i < n; i++) {
     let pig: RGB = prim.reflectance;
     let hiding = prim.hiding;
@@ -660,24 +668,26 @@ export function initialBristleState(
     const jitter = (1 + 0.35 * layout.mixJitter[i]!) * (preset.loadsPaint ? 1 : 0);
     // A light dip leaves a thin film on the tips (glazes stay transparent); a
     // deep one fills them.
-    const tipMass =
-      Math.min(Math.pow(load.amount, 1.4) * tipCap * 1.15, tipCap * TIP_OVERFILL) * jitter;
+    // A stick's point holds only what rubs off it as it moves: no wet blob to lay at touch-down.
+    const tipMass = preset.solid
+      ? tipCap * SOLID_TIP * jitter
+      : Math.min(Math.pow(amount, 1.4) * tipCap * 1.15, tipCap * TIP_OVERFILL) * jitter;
     // Paint up the hair grows faster than linearly with how deep the brush was
     // dipped: a light touch to the palette wets only the tips.
-    const res = Math.pow(load.amount, 1.8) * reservoir * jitter;
+    const res = Math.pow(amount, 1.8) * reservoir * jitter;
     const o = i * BRISTLE_STATE_FLOATS;
     out[o] = pig[0];
     out[o + 1] = pig[1];
     out[o + 2] = pig[2];
     out[o + 3] = res;
-    out[o + 4] = load.wetness;
+    out[o + 4] = preset.wetness ?? load.wetness;
     out[o + 5] = tipMass;
-    out[o + 6] = hiding;
+    out[o + 6] = hiding * (preset.hidingGain ?? 1);
     out[o + 7] = reservoir;
     out[o + 8] = pig[0];
     out[o + 9] = pig[1];
     out[o + 10] = pig[2];
-    out[o + 11] = hiding;
+    out[o + 11] = hiding * (preset.hidingGain ?? 1);
   }
   return out;
 }

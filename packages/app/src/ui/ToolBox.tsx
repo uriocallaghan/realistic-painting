@@ -1,6 +1,6 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import type { BrushPreset } from '@linseed/engine';
-import { BRUSHES } from '@linseed/engine';
+import type { BrushCollection, BrushPreset } from '@linseed/engine';
+import { BRUSHES, COLLECTIONS } from '@linseed/engine';
 import { artHeight, toolArt, useToolArt } from './toolArt';
 
 /**
@@ -20,6 +20,24 @@ const ART: Record<string, { tip: number; end: number; w: number; trait: string }
   rigger: { tip: 3.2, end: 82, w: 6.4, trait: 'Long, fine lines' },
   blender: { tip: 22.2, end: 82, w: 21, trait: 'Softens, adds no paint' },
   rag: { tip: 9, end: 96, w: 51.5, trait: 'Wipes back to the canvas' },
+  'pencil-2h': { tip: 18.5, end: 70, w: 7.2, trait: 'Light, crisp lines' },
+  'pencil-hb': { tip: 21.5, end: 70, w: 7.2, trait: 'Sketching and hatching' },
+  'pencil-6b': { tip: 25, end: 70, w: 7.2, trait: 'Dark, soft, grainy' },
+  'charcoal-pencil': { tip: 25.5, end: 70, w: 7.2, trait: 'Velvet-matte blacks' },
+  'colour-pencil': { tip: 23.8, end: 70, w: 7.2, trait: 'Waxy layers of colour' },
+  'graphite-stick': { tip: 18, end: 70, w: 9.5, trait: 'Broad tone on the weave' },
+  'oil-pastel': { tip: 20, end: 86, w: 11.6, trait: 'Creamy, catches the grain' },
+  'soft-oil-pastel': { tip: 24, end: 82, w: 13.6, trait: 'Buttery, buries the grain' },
+  'pastel-side': { tip: 18.4, end: 53.6, w: 11, trait: 'Wide, skipping passes' },
+  'wax-crayon': { tip: 16, end: 70, w: 8.6, trait: 'Thin, waxy, grainy' },
+  'oil-bar': { tip: 18, end: 80, w: 17.6, trait: 'Wet impasto in a stick' },
+  'colour-shaper': { tip: 22, end: 82, w: 7.2, trait: 'Smudges, adds no colour' },
+  fineliner: { tip: 11, end: 60, w: 9, trait: 'One steady width' },
+  'dip-pen': { tip: 10, end: 64, w: 8.6, trait: 'Hairline to bold' },
+  'brush-pen': { tip: 9, end: 52, w: 9.4, trait: 'Thick and thin strokes' },
+  'calligraphy-nib': { tip: 12, end: 64, w: 8.6, trait: 'Thin or thick by direction' },
+  'sumi-brush': { tip: 10, end: 67, w: 13, trait: 'Full strokes, flying white' },
+  'ink-wash': { tip: 16, end: 70, w: 40, trait: 'Thin, even washes' },
 };
 
 /** The current tool laid on its side, its head and ferrule fitted into the dock button. */
@@ -50,14 +68,23 @@ const GAP = 22; // between the Paint and Move paint compartments
 const FOOT = 25; // every drawing starts this far below the top of its slot, so handles end level behind the dock
 const RISE = 24; // how far the picked tool comes up
 const PILL_H = 36;
+const CAPS_H = 52; // the band of collection capsules along the top of the box
 
-/** The tools in their compartments: the ones that paint, then the ones that only move paint. */
-const GROUPS = [BRUSHES.filter((b) => b.loadsPaint), BRUSHES.filter((b) => !b.loadsPaint)];
-const ORDER = GROUPS.flat();
+/** A collection's tools in their compartments: the ones that lay colour, then the ones that only move it. */
+const groupsOf = (c: BrushCollection) => {
+  const tools = BRUSHES.filter((b) => b.collection === c);
+  return [tools.filter((b) => b.loadsPaint), tools.filter((b) => !b.loadsPaint)].filter(
+    (g) => g.length > 0,
+  );
+};
+const GROUPS = new Map(COLLECTIONS.map((c) => [c.id, groupsOf(c.id)]));
+const ORDER = COLLECTIONS.flatMap((c) => GROUPS.get(c.id)!.flat());
+/** Every collection's slots are as wide as the biggest one's, so the tools keep their size from case to case. */
+const MOST = Math.max(...COLLECTIONS.map((c) => GROUPS.get(c.id)!.flat().length));
 
 /** How the box sits over a dock of this size. */
 function boxLayout(dock: DOMRect) {
-  const n = BRUSHES.length;
+  const n = MOST;
   // Slots share the dock's width; on a narrow screen they keep a usable size and the row scrolls.
   const slot = Math.max(56, (dock.width - 2 * PAD - GAP) / n);
   const mm = Math.min(1.6, slot / 48); // px per mm: the fan, the widest brush, still fits its slot
@@ -79,8 +106,12 @@ export function usePrewarmTools(brushId: string) {
     const { mm, crop } = boxLayout(dock);
     const id = window.setTimeout(() => {
       const cur = ORDER.findIndex((b) => b.id === brushId);
-      // Outwards from the tool in hand: the ones beside it are seen first on a row that scrolls.
-      const near = ORDER.map((b, i) => ({ b, d: Math.abs(i - cur) })).sort((x, y) => x.d - y.d);
+      const home = ORDER[cur]?.collection;
+      // Outwards from the tool in hand, its own case first: the ones beside it are seen first.
+      const near = ORDER.map((b, i) => ({
+        b,
+        d: Math.abs(i - cur) + (b.collection === home ? 0 : 99),
+      })).sort((x, y) => x.d - y.d);
       for (const { b } of near) {
         toolArt(b.id, 60 * mm, crop);
         const icon = iconLayout(b.id);
@@ -153,14 +184,18 @@ export function useDockRect() {
 
 /**
  * The tool picker: every tool stands in a box behind the dock like pencils in a case, working end up. The one in
- * hand rises out of its slot and its name floats above the box. Tools that carry no paint have their own
- * compartment.
+ * hand rises out of its slot and its name floats above the box. Capsules along the top switch between the cases
+ * (oil, pencils, oil pastel, ink). Tools that carry no paint have their own compartment.
  */
 export function ToolBox(p: { brushId: string; onPick: (id: string) => void; onClose: () => void }) {
   useToolArt();
   const dock = useDockRect();
   const picked = useRef<HTMLButtonElement>(null);
+  const row = useRef<HTMLDivElement>(null);
   const ready = dock !== null;
+  const held = BRUSHES.find((b) => b.id === p.brushId) ?? BRUSHES[0]!;
+  // The box opens on the case of the tool in hand.
+  const [shown, setShown] = useState<BrushCollection>(held.collection);
   // A stable handler, so a pick re-renders only the two slots that change.
   const live = useRef(p);
   live.current = p;
@@ -171,33 +206,69 @@ export function ToolBox(p: { brushId: string; onPick: (id: string) => void; onCl
   useEffect(() => {
     if (ready) picked.current?.scrollIntoView({ block: 'nearest', inline: 'center' });
   }, [ready]);
+  // Another case starts at its first tool, or at the tool in hand when it is in there.
+  useEffect(() => {
+    if (picked.current) picked.current.scrollIntoView({ block: 'nearest', inline: 'center' });
+    else row.current?.scrollTo({ left: 0 });
+  }, [shown]);
   if (!dock) return null;
-  const { n, slot, mm, shown, height, crop } = boxLayout(dock);
-  const top = dock.top - shown;
-  const cur = BRUSHES.find((b) => b.id === p.brushId) ?? BRUSHES[0]!;
-  const index = ORDER.indexOf(cur);
-  const centre = PAD + (index + 0.5) * slot + (cur.loadsPaint ? 0 : GAP);
+  const { slot, mm, shown: standUp, height, crop } = boxLayout(dock);
+  const top = dock.top - standUp - CAPS_H;
+  const cur = held;
+  const groups = GROUPS.get(shown)!;
+  const count = groups.reduce((k, g) => k + g.length, 0);
+  const width = 2 * PAD + (groups.length - 1) * GAP + count * slot;
+  const scrolls = width > dock.width;
+  // A case with fewer tools than the biggest stands in the middle of the box.
+  const inset = scrolls ? 0 : (dock.width - width) / 2;
+  const index = groups.flat().indexOf(cur);
+  const centre = inset + PAD + (index + 0.5) * slot + (cur.loadsPaint ? 0 : GAP);
   const trait = ART[cur.id]?.trait ?? cur.blurb;
   const pillW = 30 + (cur.name.length + trait.length) * 6.9; // estimate, only to keep the pill over the box
-  const scrolls = 2 * PAD + GAP + n * slot > dock.width;
-  const pillX = scrolls
-    ? dock.width / 2
-    : Math.min(dock.width - pillW / 2, Math.max(pillW / 2, centre));
+  const pillX =
+    scrolls || index < 0
+      ? dock.width / 2
+      : Math.min(dock.width - pillW / 2, Math.max(pillW / 2, centre));
 
   return (
     <div
       className="toolbox"
       data-testid="brush-picker"
-      style={{ left: dock.left, top, width: dock.width, height }}
+      style={{ left: dock.left, top, width: dock.width, height: height + CAPS_H }}
     >
       <div className="tb-tray" aria-hidden="true" />
-      <div className="tb-row" style={{ paddingLeft: PAD, paddingRight: PAD, gap: GAP }}>
-        {GROUPS.map((group, gi) => (
+      <div className="tb-caps segment" role="tablist" aria-label="Collections">
+        {COLLECTIONS.map((c) => (
+          <button
+            key={c.id}
+            role="tab"
+            aria-selected={c.id === shown}
+            aria-pressed={c.id === shown}
+            data-testid={`collection-${c.id}`}
+            className={c.id === cur.collection ? 'holds' : undefined}
+            onClick={() => setShown(c.id)}
+          >
+            {c.name}
+          </button>
+        ))}
+      </div>
+      <div
+        ref={row}
+        key={shown}
+        className="tb-row"
+        style={{
+          top: 12 + CAPS_H,
+          paddingLeft: PAD + inset,
+          paddingRight: PAD,
+          gap: GAP,
+        }}
+      >
+        {groups.map((group, gi) => (
           <div
             key={gi}
             className="tb-grp"
             role="listbox"
-            aria-label={gi === 0 ? 'Paint' : 'Move paint'}
+            aria-label={group[0]!.loadsPaint ? 'Paint' : 'Move paint'}
           >
             {group.map((b) => {
               const on = b.id === cur.id;

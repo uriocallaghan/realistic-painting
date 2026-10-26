@@ -8,12 +8,23 @@ import { MAX_BRISTLES } from '../stroke/constants';
 
 export type BrushShape = 'flat' | 'bright' | 'filbert' | 'round' | 'fan' | 'knife';
 
+/** The case a tool lives in: what kind of mark it makes, not what it is made of in the simulation. */
+export type BrushCollection = 'oil' | 'pencil' | 'pastel' | 'ink';
+
+export const COLLECTIONS: readonly { id: BrushCollection; name: string }[] = [
+  { id: 'oil', name: 'Oil' },
+  { id: 'pencil', name: 'Pencils' },
+  { id: 'pastel', name: 'Oil pastel' },
+  { id: 'ink', name: 'Ink' },
+];
+
 export interface BrushPreset {
   id: string;
   name: string;
   /** One line for the picker. */
   blurb: string;
   status: 'available' | 'planned';
+  collection: BrushCollection;
   shape: BrushShape;
   /** Number of simulated bristles. */
   bristleCount: number;
@@ -64,6 +75,33 @@ export interface BrushPreset {
    * paste into crumbs; a knife presses it into planes; a soft sable lays it smooth.
    */
   crumble: number;
+  /**
+   * How much of the surface's tooth a dry medium skips, 0..1. Paint flows into the valleys of the weave; a pencil
+   * or a pastel stick only rubs off on the peaks, and pressing harder pushes it further down. 0 for oil paint;
+   * below 0 for a fluid (ink) that floods the valleys even from a nearly empty pen.
+   */
+  tooth: number;
+  /**
+   * Wetness of what the tool lays, overriding the loaded paint's: 0 for graphite (it never smears or mixes), a
+   * little for wax, about 1 for fluid ink. Absent for oil paint, whose wetness is the load's.
+   */
+  wetness?: number;
+  /**
+   * How much more a film of this medium covers and hides than oil paint of the same thickness. Ink is pigment
+   * ground far finer and denser in very little binder and wets the whole surface: a film a few µm thick is
+   * already solid colour. Default 1.
+   */
+  hidingGain?: number;
+  /**
+   * A broad nib's edge angle to the page, radians (screen axes, y down). The nib keeps it whichever way the
+   * stroke goes, so the line is thin moving along the edge and full width across it. Absent: the tool turns
+   * with the stroke (or the stylus barrel).
+   */
+  nibAngle?: number;
+  /**
+   * A solid stick (pencil, pastel): it is never dipped, so it always lays its full body and never runs dry.
+   */
+  solid?: boolean;
   /** Lateral wander of each hair as it drags over the canvas tooth, as a fraction of the brush size. */
   wander: number;
   /**
@@ -83,6 +121,8 @@ export interface BrushPreset {
 }
 
 const HOG_BASE = {
+  collection: 'oil' as const,
+  tooth: 0,
   finish: 0.42,
   crumble: 0.45,
   status: 'available' as const,
@@ -410,6 +450,514 @@ export const RAG: BrushPreset = {
   defaultSize: 60,
 };
 
+/* ------------------------------------------------------------------ */
+/* Pencils. A solid point that wears against the tooth: no hairs to splay,
+ * no paint to run out of, nothing wet to smear. The core is a dense disc of
+ * stiff "hairs" so the same contact model draws it; `tooth` makes it bite
+ * only the peaks of the surface unless pressed hard. */
+
+const PENCIL_BASE = {
+  ...HOG_BASE,
+  collection: 'pencil' as const,
+  solid: true,
+  wetness: 0,
+  shape: 'round' as const,
+  aspect: 1,
+  lengthJitter: 0.01,
+  stiffness: 40000,
+  damping: 420,
+  friction: 60,
+  splay: 0.04,
+  tipRadius: 0.7,
+  tipRadiusGain: 0.6,
+  reservoir: 400,
+  pickupRate: 0.02,
+  groove: 0,
+  clump: 0,
+  crumble: 0,
+  wander: 0.004,
+};
+
+export const PENCIL_2H: BrushPreset = {
+  ...PENCIL_BASE,
+  id: 'pencil-2h',
+  name: '2H Pencil',
+  blurb: 'Hard, fine lead. Light, crisp lines that only graze the tooth.',
+  finish: 0.32,
+  tooth: 0.68,
+  bristleCount: 40,
+  lengthFactor: 0.9,
+  penetration: 0.12,
+  capacity: 32,
+  depositRate: 0.16,
+  sizeRange: [1, 12],
+  hairSize: 12,
+  defaultSize: 3,
+};
+
+export const PENCIL_HB: BrushPreset = {
+  ...PENCIL_BASE,
+  id: 'pencil-hb',
+  name: 'HB Pencil',
+  blurb: 'The everyday lead. Sketching and hatching; pressure darkens the line.',
+  finish: 0.3,
+  tooth: 0.7,
+  bristleCount: 48,
+  lengthFactor: 0.9,
+  penetration: 0.16,
+  capacity: 30,
+  depositRate: 0.2,
+  sizeRange: [1, 16],
+  hairSize: 16,
+  defaultSize: 4,
+};
+
+export const PENCIL_6B: BrushPreset = {
+  ...PENCIL_BASE,
+  id: 'pencil-6b',
+  name: '6B Pencil',
+  blurb: 'Soft, dark lead with a graphite sheen. Rich tone, grainy at a light touch.',
+  finish: 0.26,
+  tooth: 0.6,
+  bristleCount: 64,
+  lengthFactor: 0.8,
+  stiffness: 24000,
+  splay: 0.08,
+  tipRadiusGain: 0.9,
+  penetration: 0.22,
+  capacity: 70,
+  depositRate: 0.26,
+  crumble: 0.1,
+  sizeRange: [2, 24],
+  hairSize: 24,
+  defaultSize: 6,
+};
+
+export const CHARCOAL_PENCIL: BrushPreset = {
+  ...PENCIL_BASE,
+  id: 'charcoal-pencil',
+  name: 'Charcoal Pencil',
+  blurb: 'Compressed charcoal in wood. Velvet-matte blacks that break on the grain.',
+  finish: 0.9,
+  tooth: 0.7,
+  bristleCount: 64,
+  lengthFactor: 0.8,
+  stiffness: 26000,
+  splay: 0.06,
+  tipRadiusGain: 0.8,
+  penetration: 0.2,
+  capacity: 80,
+  depositRate: 0.28,
+  pickupRate: 0.05,
+  crumble: 0.35,
+  wander: 0.008,
+  sizeRange: [2, 24],
+  hairSize: 24,
+  defaultSize: 6,
+};
+
+export const COLOUR_PENCIL: BrushPreset = {
+  ...PENCIL_BASE,
+  id: 'colour-pencil',
+  name: 'Colour Pencil',
+  blurb: 'Waxy coloured lead. Builds up in layers; burnish hard to fill the grain.',
+  finish: 0.62,
+  tooth: 0.66,
+  wetness: 0.04,
+  bristleCount: 52,
+  lengthFactor: 0.9,
+  penetration: 0.24,
+  capacity: 90,
+  depositRate: 0.18,
+  sizeRange: [1, 18],
+  hairSize: 18,
+  defaultSize: 5,
+};
+
+export const GRAPHITE_STICK: BrushPreset = {
+  ...PENCIL_BASE,
+  id: 'graphite-stick',
+  name: 'Graphite Stick',
+  blurb: 'A woodless block laid on its side. Broad, even tone that reveals the weave.',
+  shape: 'bright',
+  finish: 0.28,
+  tooth: 0.85,
+  bristleCount: 160,
+  aspect: 0.3,
+  lengthFactor: 0.4,
+  lengthJitter: 0,
+  stiffness: 30000,
+  splay: 0,
+  tipRadius: 1.0,
+  tipRadiusGain: 0.7,
+  penetration: 0.14,
+  capacity: 30,
+  depositRate: 0.22,
+  sizeRange: [8, 120],
+  hairSize: 40,
+  defaultSize: 30,
+};
+
+/* ------------------------------------------------------------------ */
+/* Oil pastels and crayons. Pigment bound in wax and oil: a stick that is
+ * soft enough to leave a body of colour, waxy enough to skip the valleys at
+ * a light touch and crumble at the edges, and it stays workable (smudges,
+ * blends, scrapes) because it never dries. */
+
+const PASTEL_BASE = {
+  ...HOG_BASE,
+  collection: 'pastel' as const,
+  solid: true,
+  wetness: 0.35,
+  lengthJitter: 0.02,
+  stiffness: 26000,
+  damping: 360,
+  friction: 90,
+  splay: 0.03,
+  tipRadius: 1.1,
+  tipRadiusGain: 1.0,
+  reservoir: 120,
+  pickupRate: 0.12,
+  groove: 0.02,
+  clump: 0,
+  wander: 0.006,
+};
+
+export const OIL_PASTEL: BrushPreset = {
+  ...PASTEL_BASE,
+  id: 'oil-pastel',
+  name: 'Oil Pastel',
+  blurb: 'The worn end of a pastel stick. Creamy colour that catches on the grain.',
+  shape: 'bright',
+  finish: 0.55,
+  crumble: 0.75,
+  tooth: 0.78,
+  bristleCount: 150,
+  aspect: 0.6,
+  lengthFactor: 0.5,
+  penetration: 0.1,
+  capacity: 110,
+  depositRate: 0.12,
+  sizeRange: [8, 60],
+  hairSize: 40,
+  defaultSize: 22,
+};
+
+export const PASTEL_SIDE: BrushPreset = {
+  ...PASTEL_BASE,
+  id: 'pastel-side',
+  name: 'Pastel Side',
+  blurb: 'A broken stick dragged on its side. Wide, skipping passes over the weave.',
+  shape: 'bright',
+  finish: 0.58,
+  crumble: 0.6,
+  tooth: 0.88,
+  bristleCount: 180,
+  aspect: 0.3,
+  lengthFactor: 0.35,
+  lengthJitter: 0.01,
+  splay: 0,
+  penetration: 0.06,
+  capacity: 90,
+  depositRate: 0.12,
+  sizeRange: [16, 140],
+  hairSize: 60,
+  defaultSize: 48,
+};
+
+export const SOFT_PASTEL: BrushPreset = {
+  ...PASTEL_BASE,
+  id: 'soft-oil-pastel',
+  name: 'Soft Oil Pastel',
+  blurb: 'Extra-soft, buttery stick. Thick, smearable colour that buries the grain.',
+  shape: 'bright',
+  finish: 0.5,
+  crumble: 0.9,
+  tooth: 0.5,
+  wetness: 0.5,
+  bristleCount: 160,
+  aspect: 0.65,
+  lengthFactor: 0.6,
+  stiffness: 14000,
+  splay: 0.08,
+  tipRadiusGain: 1.3,
+  penetration: 0.16,
+  capacity: 230,
+  depositRate: 0.11,
+  pickupRate: 0.2,
+  groove: 0.05,
+  sizeRange: [8, 70],
+  hairSize: 44,
+  defaultSize: 26,
+};
+
+export const WAX_CRAYON: BrushPreset = {
+  ...PASTEL_BASE,
+  id: 'wax-crayon',
+  name: 'Wax Crayon',
+  blurb: 'Hard paraffin crayon. Thin, waxy, shiny strokes full of bare grain.',
+  shape: 'round',
+  finish: 0.4,
+  crumble: 0.3,
+  tooth: 0.85,
+  wetness: 0.05,
+  bristleCount: 90,
+  aspect: 1,
+  lengthFactor: 0.5,
+  stiffness: 34000,
+  splay: 0.02,
+  tipRadius: 1.0,
+  tipRadiusGain: 0.7,
+  penetration: 0.3,
+  capacity: 110,
+  depositRate: 0.16,
+  pickupRate: 0.04,
+  groove: 0,
+  sizeRange: [4, 40],
+  hairSize: 30,
+  defaultSize: 12,
+};
+
+export const OIL_BAR: BrushPreset = {
+  ...PASTEL_BASE,
+  id: 'oil-bar',
+  name: 'Oil Bar',
+  blurb: 'Oil paint in a fat stick. Juicy, wet impasto drawn straight onto the canvas.',
+  shape: 'filbert',
+  finish: 0.36,
+  crumble: 0.55,
+  tooth: 0.12,
+  wetness: 0.85,
+  bristleCount: 170,
+  aspect: 0.85,
+  lengthFactor: 0.7,
+  stiffness: 9000,
+  splay: 0.12,
+  tipRadius: 1.2,
+  tipRadiusGain: 1.4,
+  penetration: 0.2,
+  capacity: 520,
+  reservoir: 60,
+  depositRate: 0.1,
+  pickupRate: 0.25,
+  groove: 0.08,
+  sizeRange: [10, 90],
+  hairSize: 50,
+  defaultSize: 32,
+};
+
+/** A rubber-tipped colour shaper: no colour of its own, it pushes, smudges and blends pastel and paint. */
+export const COLOUR_SHAPER: BrushPreset = {
+  ...PASTEL_BASE,
+  id: 'colour-shaper',
+  name: 'Colour Shaper',
+  blurb: 'A firm rubber tip. Smudges, blends and pushes pastel without adding any.',
+  shape: 'filbert',
+  solid: false,
+  wetness: undefined,
+  finish: 0.45,
+  crumble: 0.2,
+  tooth: 0,
+  bristleCount: 140,
+  aspect: 0.7,
+  lengthFactor: 0.6,
+  stiffness: 18000,
+  splay: 0.05,
+  tipRadius: 1.0,
+  tipRadiusGain: 1.1,
+  penetration: 0.16,
+  capacity: 260,
+  reservoir: 0,
+  depositRate: 0.16,
+  pickupRate: 0.45,
+  groove: 0.02,
+  loadsPaint: false,
+  sizeRange: [6, 60],
+  hairSize: 40,
+  defaultSize: 20,
+};
+
+/* ------------------------------------------------------------------ */
+/* Ink. A fluid, strongly coloured film a few µm thick: it fills the valleys
+ * of the weave, lies flat (no ridges, no crumbs) and dries quickly to a
+ * satin skin. The nib or the hair is what makes each tool different. */
+
+const INK_BASE = {
+  ...HOG_BASE,
+  collection: 'ink' as const,
+  tooth: -0.6,
+  hidingGain: 3,
+  // Fluid on the nib, but the water flashes off in seconds: it lies satin, not glossy like wet oil.
+  wetness: 0.4,
+  finish: 0.34,
+  crumble: 0,
+  groove: 0,
+  clump: 0,
+  wander: 0.002,
+  pickupRate: 0.0,
+};
+
+export const FINELINER: BrushPreset = {
+  ...INK_BASE,
+  id: 'fineliner',
+  name: 'Fineliner',
+  blurb: 'A technical pen. One steady line width, whatever the pressure.',
+  shape: 'round',
+  bristleCount: 36,
+  aspect: 1,
+  lengthFactor: 0.4,
+  lengthJitter: 0,
+  stiffness: 60000,
+  damping: 500,
+  friction: 40,
+  splay: 0,
+  tipRadius: 1.1,
+  tipRadiusGain: 0.05,
+  penetration: 0.08,
+  capacity: 90,
+  reservoir: 160,
+  depositRate: 0.12,
+  sizeRange: [1, 10],
+  hairSize: 10,
+  defaultSize: 3,
+};
+
+export const DIP_PEN: BrushPreset = {
+  ...INK_BASE,
+  id: 'dip-pen',
+  name: 'Dip Pen',
+  blurb: 'A flexible steel nib. Hairlines that swell into bold strokes as you press.',
+  shape: 'round',
+  bristleCount: 40,
+  aspect: 1,
+  lengthFactor: 0.9,
+  lengthJitter: 0,
+  stiffness: 30000,
+  damping: 300,
+  friction: 40,
+  splay: 0.9,
+  tipRadius: 0.5,
+  tipRadiusGain: 1.2,
+  penetration: 0.3,
+  capacity: 120,
+  reservoir: 30,
+  depositRate: 0.1,
+  sizeRange: [2, 20],
+  hairSize: 20,
+  defaultSize: 6,
+};
+
+export const BRUSH_PEN: BrushPreset = {
+  ...INK_BASE,
+  id: 'brush-pen',
+  name: 'Brush Pen',
+  blurb: 'A springy felt-and-hair tip. Thick and thin calligraphic strokes.',
+  shape: 'round',
+  bristleCount: 70,
+  aspect: 1,
+  lengthFactor: 2.2,
+  lengthJitter: 0.01,
+  stiffness: 7000,
+  damping: 140,
+  friction: 70,
+  splay: 0.45,
+  tipRadius: 0.8,
+  tipRadiusGain: 1.1,
+  penetration: 0.3,
+  capacity: 80,
+  reservoir: 120,
+  depositRate: 0.1,
+  sizeRange: [3, 40],
+  hairSize: 30,
+  defaultSize: 12,
+};
+
+export const SUMI_BRUSH: BrushPreset = {
+  ...INK_BASE,
+  id: 'sumi-brush',
+  name: 'Sumi Brush',
+  blurb: 'A big soft goat-hair round. Wet, full strokes that end in flying-white streaks.',
+  shape: 'round',
+  bristleCount: 140,
+  aspect: 1,
+  lengthFactor: 2.0,
+  lengthJitter: 0.05,
+  stiffness: 3500,
+  damping: 110,
+  friction: 80,
+  splay: 0.55,
+  tipRadius: 0.8,
+  tipRadiusGain: 1.1,
+  penetration: 0.25,
+  capacity: 46,
+  reservoir: 9,
+  depositRate: 0.14,
+  pickupRate: 0.12,
+  clump: 0.35,
+  tooth: 0,
+  wander: 0.02,
+  sizeRange: [8, 160],
+  hairSize: 48,
+  defaultSize: 36,
+};
+
+export const CALLIGRAPHY_NIB: BrushPreset = {
+  ...INK_BASE,
+  id: 'calligraphy-nib',
+  name: 'Broad Nib',
+  blurb: 'A square-cut calligraphy nib held at 45°. Thin or thick depending on the direction.',
+  shape: 'flat',
+  nibAngle: -Math.PI / 4,
+  bristleCount: 90,
+  aspect: 0.07,
+  lengthFactor: 0.5,
+  lengthJitter: 0,
+  stiffness: 50000,
+  damping: 450,
+  friction: 40,
+  splay: 0,
+  tipRadius: 0.9,
+  tipRadiusGain: 0.2,
+  penetration: 0.08,
+  capacity: 30,
+  reservoir: 40,
+  depositRate: 0.1,
+  sizeRange: [4, 60],
+  hairSize: 40,
+  defaultSize: 16,
+};
+
+export const INK_WASH: BrushPreset = {
+  ...INK_BASE,
+  id: 'ink-wash',
+  name: 'Wash Brush',
+  blurb: 'A soft flat for diluted ink. Thin, transparent washes that pool at the edges.',
+  shape: 'flat',
+  finish: 0.4,
+  bristleCount: 180,
+  aspect: 0.2,
+  lengthFactor: 1.5,
+  lengthJitter: 0.02,
+  stiffness: 2600,
+  damping: 110,
+  friction: 60,
+  splay: 0.15,
+  tipRadius: 0.8,
+  tipRadiusGain: 1.0,
+  penetration: 0.15,
+  capacity: 34,
+  reservoir: 24,
+  depositRate: 0.09,
+  pickupRate: 0.18,
+  clump: 0.05,
+  tooth: -0.3,
+  hidingGain: 0.9,
+  wander: 0.006,
+  sizeRange: [8, 240],
+  hairSize: 48,
+  defaultSize: 40,
+};
+
 export const BRUSHES: readonly BrushPreset[] = [
   HOG_FLAT,
   HOG_BRIGHT,
@@ -422,6 +970,24 @@ export const BRUSHES: readonly BrushPreset[] = [
   PALETTE_KNIFE,
   BLENDER,
   RAG,
+  PENCIL_2H,
+  PENCIL_HB,
+  PENCIL_6B,
+  CHARCOAL_PENCIL,
+  COLOUR_PENCIL,
+  GRAPHITE_STICK,
+  OIL_PASTEL,
+  SOFT_PASTEL,
+  PASTEL_SIDE,
+  WAX_CRAYON,
+  OIL_BAR,
+  COLOUR_SHAPER,
+  FINELINER,
+  DIP_PEN,
+  BRUSH_PEN,
+  CALLIGRAPHY_NIB,
+  SUMI_BRUSH,
+  INK_WASH,
 ];
 
 export function brushById(id: string): BrushPreset {

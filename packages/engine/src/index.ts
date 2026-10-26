@@ -29,6 +29,7 @@ export {
 export type { PigmentModel, RGB } from './pigment/PigmentModel';
 export {
   BRUSHES,
+  COLLECTIONS,
   HOG_FLAT,
   HOG_BRIGHT,
   FILBERT,
@@ -43,7 +44,7 @@ export {
   brushById,
   brushCapacity,
 } from './brush/presets';
-export type { BrushPreset, BrushShape } from './brush/presets';
+export type { BrushCollection, BrushPreset, BrushShape } from './brush/presets';
 export { BrushSimulator, makeLayout, stepLoad, SPLAT_FLOATS } from './brush/BristleModel';
 export type { Substep, BristleLayout, LoadState, CanvasSample } from './brush/BristleModel';
 export { StrokeScheduler } from './stroke/StrokeScheduler';

@@ -668,11 +668,16 @@ export function Studio({
   const pickTool = useCallback(
     (id: string) => {
       const b = brushById(id);
-      setBrush((cur) => ({
-        ...cur,
-        brushId: id,
-        size: Math.min(b.sizeRange[1], Math.max(b.sizeRange[0], cur.size || b.defaultSize)),
-      }));
+      setBrush((cur) => {
+        // Within a case the size carries over; a pencil taken after a brush starts at a pencil's size.
+        const same = BRUSHES.find((x) => x.id === cur.brushId)?.collection === b.collection;
+        const size = same && cur.size ? cur.size : b.defaultSize;
+        return {
+          ...cur,
+          brushId: id,
+          size: Math.min(b.sizeRange[1], Math.max(b.sizeRange[0], size)),
+        };
+      });
     },
     [setBrush],
   );

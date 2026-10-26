@@ -886,6 +886,47 @@ input[type='range']::-moz-range-thumb {
   scrollbar-width: none;
   pointer-events: auto;
 }
+/* The cases: capsules along the top of the box. A dot marks the case holding the tool in hand. */
+.tb-caps {
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: calc(100% - 20px);
+  overflow-x: auto;
+  scrollbar-width: none;
+  pointer-events: auto;
+  background: rgba(255, 255, 255, 0.06);
+}
+.tb-caps::-webkit-scrollbar {
+  display: none;
+}
+.tb-caps button {
+  position: relative;
+  flex: none;
+  white-space: nowrap;
+  font-size: 13px;
+  letter-spacing: -0.006em;
+}
+.tb-caps button.holds:not([aria-pressed='true'])::after {
+  content: '';
+  position: absolute;
+  top: 7px;
+  right: 7px;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--text-2);
+}
+@media (hover: hover) {
+  .tb-caps button:not([aria-pressed='true']):hover {
+    color: var(--text);
+  }
+}
+.tb-caps button:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
 .tb-row::-webkit-scrollbar {
   display: none;
 }

@@ -73,9 +73,9 @@ export class Pipeline {
   private readonly mergeUniform: GpuBuffer;
 
   private readonly uniform: GpuBuffer;
-  private readonly uniformData = new ArrayBuffer(128);
+  private readonly uniformData = new ArrayBuffer(144);
   private readonly uI32 = new Int32Array(this.uniformData, 0, 8);
-  private readonly uF32 = new Float32Array(this.uniformData, 32, 24);
+  private readonly uF32 = new Float32Array(this.uniformData, 32, 28);
   private readonly substrateUniform: GpuBuffer;
   /** Scanned ground height map (setScan) and the mid-grey 1×1 used without one. */
   private readonly scanFallback: GpuTexture;
@@ -129,7 +129,7 @@ export class Pipeline {
     const b = backend;
     this.uniform = b.createBuffer({
       label: 'frame-uniforms',
-      size: 128,
+      size: 144,
       usage: { uniform: true, copyDst: true },
     });
     this.mergeUniform = b.createBuffer({
@@ -446,6 +446,10 @@ export class Pipeline {
       this.crumbOffset[0],
       this.crumbOffset[1],
       brush?.crumble ?? 0,
+      brush?.tooth ?? 0,
+      brush?.hidingGain ?? 1,
+      0,
+      0,
       0,
     ]);
     this.backend.writeBuffer(this.uniform, 0, new Uint8Array(this.uniformData));

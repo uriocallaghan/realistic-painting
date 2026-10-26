@@ -6,6 +6,12 @@ All notable changes to Linseed are documented here. The format follows [Keep a C
 
 ### Added
 
+- **Three new tool collections: Pencils, Oil pastel and Ink.** The tool box has capsules along its top (Oil · Pencils · Oil pastel · Ink) that switch between cases; a dot marks the case holding the tool in hand, and a tool from another case starts at its own default size. Every new tool has its own radiograph (`packages/tools/make-tool-art.mjs`).
+  - **Pencils**: 2H, HB, 6B, charcoal pencil, colour pencil and a woodless graphite stick. Solid points that never run dry or smear, with graphite sheen or charcoal/wax matte.
+  - **Oil pastel**: oil pastel, soft oil pastel, pastel on its side, wax crayon, oil bar, and a rubber colour shaper that smudges without adding colour. Waxy bodies that crumble at the edges and stay workable.
+  - **Ink**: fineliner (one steady width), dip pen (hairline to bold under pressure), brush pen, broad nib held at a fixed 45° (thin or thick by direction), sumi brush (flying-white streaks as it empties) and a hake wash brush.
+  - New material terms in the engine, mirrored in the CPU twin: `tooth` (a dry medium rubs off only on the peaks of the ground plus its own fine grain, and pressure pushes it into the valleys; below zero a fluid floods them), `hidingGain` (ink covers and hides in a few µm), `wetness` per tool, `solid` sticks, and `nibAngle`.
+
 - **Touch and phone pass.** Gestures rebuilt around how a hand actually lands:
   - A finger stroke waits a few milliseconds (unless it moves) to see whether a second finger joins, so landing two fingers never leaves a stray dab, and two-finger tap undoes the stroke you meant, not that dab. A tap with a panel open only dismisses it.
   - Pinch / pan / rotate eases in after the tap dead zone (no jump), a pinch no longer tilts an upright canvas (rotation sticks to quarter turns), a flick glides with inertia, and the canvas is eased back if it is pushed out of reach.
