@@ -118,6 +118,7 @@ export class PointerCapture {
   private motion: Motion[] = [];
   private navigating = false;
   private anim = 0;
+  private zoomTarget: ViewTransform | null = null;
   private readonly ac = new AbortController();
 
   constructor(
@@ -167,6 +168,22 @@ export class PointerCapture {
   private stopAnim(): void {
     if (this.anim) cancelAnimationFrame(this.anim);
     this.anim = 0;
+    this.zoomTarget = null;
+  }
+
+  /**
+   * Glide the zoom by a factor about a screen point (device px). Steps that
+   * arrive while a glide is running stack on its target, so a fast spin of
+   * the wheel or a held key keeps accelerating instead of restarting.
+   */
+  zoomBy(factor: number, sx?: number, sy?: number, ms = 160): void {
+    const b = this.cb.getBounds?.();
+    const x = sx ?? (b ? b.sw / 2 : 0);
+    const y = sy ?? (b ? b.sh / 2 : 0);
+    const base = this.anim && this.zoomTarget ? this.zoomTarget : this.cb.getView();
+    const target = this.clamp(zoomAbout(base, x, y, factor));
+    this.animateTo(target, ms);
+    this.zoomTarget = target;
   }
 
   private clamp(v: ViewTransform): ViewTransform {
@@ -568,20 +585,28 @@ export class PointerCapture {
    */
   private onWheel = (e: WheelEvent): void => {
     e.preventDefault();
-    this.stopAnim();
     const r = this.el.getBoundingClientRect();
     const sx = (e.clientX - r.left) * this.dpr;
     const sy = (e.clientY - r.top) * this.dpr;
     const v = this.cb.getView();
     if (e.shiftKey) {
+      this.stopAnim();
       this.cb.setView(this.clamp(rotateAbout(v, sx, sy, (e.deltaY || e.deltaX) * 0.002)));
       return;
     }
     const notched = isMouseWheel(e);
-    if (e.ctrlKey || e.metaKey || notched) {
-      // Pinch deltas are small and continuous; wheel notches are ~100 px each.
-      const k = notched ? 0.0015 : 0.01;
-      this.cb.setView(this.clamp(zoomAbout(v, sx, sy, Math.exp(-e.deltaY * k))));
+    if (notched) {
+      // One notch (~100 px, or 3 lines in Firefox) is about ×1.4, glided.
+      const px = e.deltaY * (e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? 800 : 1);
+      this.zoomBy(Math.exp(-Math.max(-300, Math.min(300, px)) * 0.0034), sx, sy);
+      return;
+    }
+    this.stopAnim();
+    if (e.ctrlKey || e.metaKey) {
+      // Trackpad pinch: small continuous deltas, applied directly so the canvas
+      // tracks the fingers. Capped per event so a coarse burst cannot jump.
+      const d = Math.max(-60, Math.min(60, e.deltaY));
+      this.cb.setView(this.clamp(zoomAbout(v, sx, sy, Math.exp(-d * 0.02))));
       return;
     }
     const line = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? r.height : 1;
@@ -607,7 +632,8 @@ export class PointerCapture {
     if (!this.pinch || this.touches.size) return;
     const g = e as Event & { scale: number };
     const r = this.el.getBoundingClientRect();
-    const factor = g.scale / this.pinch.scale;
+    // Safari reports the finger spread 1:1; amplify it to match the wheel pinch.
+    const factor = Math.pow(g.scale / this.pinch.scale, 1.6);
     this.pinch.scale = g.scale;
     this.cb.setView(
       this.clamp(

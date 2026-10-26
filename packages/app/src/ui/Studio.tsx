@@ -532,7 +532,13 @@ export function Studio({
         if (e.shiftKey) engine.redo();
         else engine.undo();
       } else if (e.key === 'f' && !meta) fitSmooth();
-      else if (e.key === '[')
+      else if (!meta && (e.key === '+' || e.key === '=')) {
+        e.preventDefault();
+        captureRef.current?.zoomBy(1.5);
+      } else if (!meta && (e.key === '-' || e.key === '_')) {
+        e.preventDefault();
+        captureRef.current?.zoomBy(1 / 1.5);
+      } else if (e.key === '[')
         setBrush((b) => ({
           ...b,
           size: Math.max(brushById(b.brushId).sizeRange[0], Math.round(b.size * 0.9)),

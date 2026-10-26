@@ -283,7 +283,7 @@ export function Menu(p: {
               <span>fit canvas</span>
               <span>two-finger scroll</span>
               <span>pan</span>
-              <span>pinch · ⌘wheel</span>
+              <span>pinch · wheel · + / −</span>
               <span>zoom</span>
               <span>⇧wheel</span>
               <span>rotate</span>
