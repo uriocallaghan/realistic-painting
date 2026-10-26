@@ -30,6 +30,19 @@ function TextureArt({ id }: { id: Substrate }) {
           </filter>
           <rect width="64" height="64" filter="url(#paper-tooth)" opacity=".35" />
         </>
+      ) : id === 'xuan-raw' || id === 'xuan-sized' ? (
+        <g className="tex-threads" opacity={id === 'xuan-raw' ? 0.55 : 0.3}>
+          {XUAN_FIBRES.map(([x, y, a, l], i) => (
+            <rect
+              key={i}
+              x={x - l / 2}
+              y={y - 0.35}
+              width={l}
+              height={0.7}
+              transform={`rotate(${a} ${x} ${y})`}
+            />
+          ))}
+        </g>
       ) : id === 'panel-smooth' ? (
         <rect width="64" height="64" className="tex-sheen" />
       ) : (
@@ -43,6 +56,14 @@ function TextureArt({ id }: { id: Substrate }) {
     </svg>
   );
 }
+
+/** Long bast fibres scattered through a xuan sheet, for its swatch: x, y, angle, length. */
+const XUAN_FIBRES: [number, number, number, number][] = Array.from({ length: 26 }, (_, i) => [
+  (i * 37) % 64,
+  (i * 23 + 11) % 64,
+  (i * 67) % 180,
+  10 + ((i * 13) % 22),
+]);
 
 /** Scanned grounds show a lit crop of the real height map, tinted with the ground colour. */
 function ScanArt({ id }: { id: Substrate }) {
@@ -70,6 +91,8 @@ const GENERATED: { id: Substrate; name: string }[] = [
   { id: 'jute-coarse', name: 'Jute' },
   { id: 'oil-paper', name: 'Paper tooth' },
   { id: 'panel-smooth', name: 'Smooth panel' },
+  { id: 'xuan-raw', name: 'Raw xuan' },
+  { id: 'xuan-sized', name: 'Sized xuan' },
 ];
 
 /** Every ground by name, scans first. */
@@ -82,6 +105,7 @@ const GROUNDS: { hex: string; name: string }[] = [
   { hex: '#f4f1ea', name: 'White gesso' },
   { hex: DEFAULT_GROUND, name: 'Primed linen' },
   { hex: '#efe5cc', name: 'Ivory' },
+  { hex: '#f3efe4', name: 'Xuan white' },
   { hex: '#c8b28c', name: 'Raw linen' },
   { hex: '#9d9a94', name: 'Grey' },
   { hex: '#7d8891', name: 'Blue grey' },

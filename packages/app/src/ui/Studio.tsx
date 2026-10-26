@@ -678,8 +678,11 @@ export function Studio({
           size: Math.min(b.sizeRange[1], Math.max(b.sizeRange[0], size)),
         };
       });
+      // Ink only spreads into paper that drinks it; on a primed ground it stays where it lands.
+      if (b.medium === 'ink' && !engine.doc.canvas.substratePreset.startsWith('xuan'))
+        showToast('Ink spreads on xuan paper: Canvas & light → Raw xuan', 3200);
     },
-    [setBrush],
+    [setBrush, engine, showToast],
   );
   const dprNow = Math.min(DPR_CAP, window.devicePixelRatio || 1);
   useEffect(() => {

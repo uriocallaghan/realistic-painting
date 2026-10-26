@@ -36,6 +36,7 @@ import {
   groundLinear,
 } from '../canvas/CanvasState';
 import { lightDirection } from '../render/light';
+import { CpuWash, type FilmPlanes } from './CpuWash';
 import { IMPASTO_GAIN, MAX_SUBSTEPS_PER_BATCH, crumbOffset } from '../stroke/constants';
 import type { CanvasSpec } from '@linseed/schema';
 import { DEFAULT_GROUND } from '@linseed/schema';
@@ -92,6 +93,40 @@ function vnoise(x: number, y: number): number {
   return mix(mix(a, b, ux), mix(c, d, ux), uy);
 }
 
+/** substrate.wgsl xuan_fibres */
+function xuanFibres(fx: number, fy: number, seed: number): number {
+  const C = 9;
+  const cx = Math.floor(fx / C),
+    cy = Math.floor(fy / C);
+  let dens = 0;
+  for (let j = -3; j <= 3; j++) {
+    for (let i = -3; i <= 3; i++) {
+      const ux = cx + i,
+        uy = cy + j;
+      for (let k = 0; k < 2; k++) {
+        const sx = ux + k * 17.3 + seed,
+          sy = uy + seed * 0.7;
+        const ox = (ux + hash21(sx, sy)) * C,
+          oy = (uy + hash21(sx + 3.7, sy + 3.7)) * C;
+        const ang = hash21(sx + 7.1, sy + 7.1) * Math.PI;
+        const dx = Math.cos(ang),
+          dy = Math.sin(ang);
+        const half = 6 + 20 * hash21(sx + 11.9, sy + 11.9);
+        const ddx = fx - ox,
+          ddy = fy - oy;
+        const along = Math.min(half, Math.max(-half, ddx * dx + ddy * dy));
+        const offx = ddx - dx * along,
+          offy = ddy - dy * along;
+        const thick = 0.5 + 0.7 * hash21(sx + 5.3, sy + 5.3);
+        dens +=
+          Math.exp(-(offx * offx + offy * offy) / (thick * thick)) *
+          (0.5 + 0.5 * hash21(sx + 9.1, sy + 9.1));
+      }
+    }
+  }
+  return dens;
+}
+
 export interface CpuOptions {
   width: number;
   height: number;
@@ -114,6 +149,8 @@ export interface StrokeSpec {
   load: BrushLoad;
   samples: StrokeSample[];
   seed?: number;
+  /** Ink: let the wash run until the paper is dry after the stroke (default true). */
+  settle?: boolean;
 }
 
 export class CpuPipeline {
@@ -187,6 +224,33 @@ export class CpuPipeline {
     this.subMax = new Float32Array(n);
     this.scan = o.scan ?? null;
     this.generateSubstrate();
+    this.wash = new CpuWash(this.w, this.h, this.pigment);
+    this.wash.substrate = this.substrate;
+  }
+
+  /** Water and suspended ink in the paper (wash passes). */
+  readonly wash: CpuWash;
+
+  /** The planes fixed ink is written into. */
+  private get film(): FilmPlanes {
+    return {
+      paint: this.paint,
+      height: this.height,
+      phys: this.phys,
+      substrate: this.substrate,
+      kCov: this.params.kCov,
+      scatterLen: this.params.scatterLen,
+    };
+  }
+
+  /** Run the ink wash until the paper is dry (Engine: the wash keeps going after the stroke). */
+  settleWash(): void {
+    this.wash.settle(this.film);
+  }
+
+  /** Advance the ink wash alone by `seconds` (no stroke). */
+  advanceWash(seconds: number): void {
+    this.wash.advance(seconds, this.film);
   }
 
   private readonly scan: CpuOptions['scan'] | null;
@@ -261,8 +325,37 @@ export class CpuPipeline {
           pr.absorb +
           (vnoise(fx / 23 + seed * 7, fy / 23 + seed * 7) - 0.5) * 0.4 +
           (vnoise(fx / 3 + seed, fy / 3 + seed) - 0.5) * 0.1;
+        let conn = 1;
+        const paper = presetIndex === 7;
+        let dens = 0;
+        if (paper) {
+          dens = Math.min(xuanFibres(fx, fy, seed), 1.5);
+          const cloud = vnoise(fx / 40 + seed * 5, fy / 40 + seed * 5);
+          relief =
+            0.42 +
+            0.18 * dens +
+            (vnoise(fx / 2 + seed, fy / 2 + seed) - 0.5) * 0.12 +
+            (vnoise(fx / 14 + seed * 2, fy / 14 + seed * 2) - 0.5) * 0.12 +
+            (fiber - 0.5) * 0.05;
+          absorb = pr.absorb + (cloud - 0.5) * 0.12;
+          conn = Math.min(
+            1,
+            Math.max(
+              0.1,
+              (0.3 +
+                0.8 * Math.min(dens, 1) +
+                0.2 * (vnoise(fx / 6 + seed * 3, fy / 6 + seed * 3) - 0.5)) *
+                (0.8 + 0.4 * cloud),
+            ),
+          );
+        }
         let tone = presetIndex === 6 ? mix(fiber, relief, 0.5) : fiber;
-        if (k > 0) {
+        if (paper)
+          tone =
+            0.85 +
+            0.15 * vnoise(fx / 40 + seed * 5, fy / 40 + seed * 5) -
+            0.1 * smoothstep(0.6, 1.3, dens) * fiber;
+        if (k > 0 && !paper) {
           const ang = seed * 1.7;
           const dx = Math.cos(ang),
             dy = Math.sin(ang);
@@ -292,7 +385,7 @@ export class CpuPipeline {
         this.substrate[o] = relief;
         this.substrate[o + 1] = clamp01(absorb);
         this.substrate[o + 2] = tone;
-        this.substrate[o + 3] = 1;
+        this.substrate[o + 3] = conn;
       }
     }
   }
@@ -327,6 +420,7 @@ export class CpuPipeline {
       this.docTime += dt;
     }
     this.wetUntil = this.docTime + this.params.wetTau * 40;
+    if (s.preset.medium === 'ink' && (s.settle ?? true)) this.settleWash();
   }
 
   private batch(
@@ -419,6 +513,12 @@ export class CpuPipeline {
       bstate[o8 + 9] = st.tip[1];
       bstate[o8 + 10] = st.tip[2];
       bstate[o8 + 11] = st.tipHiding;
+    }
+
+    if (preset.medium === 'ink') {
+      this.inkDeposit(g, count, sout);
+      this.wash.advance(dt, this.film);
+      return;
     }
 
     // ---- deposit.wgsl (per splat × pixels == per pixel × splats in index order)
@@ -563,6 +663,43 @@ export class CpuPipeline {
     if (this.params.passes.displace) this.displace(g, count, dt, steps.length);
     if (this.params.passes.paste) this.paste(g, count, preset);
     if (this.params.passes.mixwet) this.mixwet(g, count);
+  }
+
+  /**
+   * ink_deposit.wgsl: the hairs lay ink and water into the wash instead of a film. A hair running dry only
+   * touches the high fibres (flying white), like the dry-brush gate of deposit.wgsl.
+   */
+  private inkDeposit(g: Float32Array, count: number, sout: Float32Array): void {
+    for (let s = 0; s < count; s++) {
+      const o = s * SPLAT_FLOATS;
+      const x = g[o]!;
+      const y = g[o + 1]!;
+      const r = g[o + 2]!;
+      const dep0 = sout[s * 8 + 3]!;
+      if (dep0 <= 0) continue;
+      const water = sout[s * 8 + 5]!;
+      const hide = sout[s * 8 + 6]!;
+      const fill = sout[s * 8 + 7]!;
+      const pig: RGB = [sout[s * 8]!, sout[s * 8 + 1]!, sout[s * 8 + 2]!];
+      const norm = splatNorm(r);
+      const thr = 1.1 - 1.3 * fill;
+      const band = 0.15 + 0.08 * Math.max(r - 1, 0);
+      const x0 = Math.max(0, Math.floor(x - r));
+      const x1 = Math.min(this.w - 1, Math.ceil(x + r));
+      const y0 = Math.max(0, Math.floor(y - r));
+      const y1 = Math.min(this.h - 1, Math.ceil(y + r));
+      for (let py = y0; py <= y1; py++) {
+        for (let px = x0; px <= x1; px++) {
+          const dx = px + 0.5 - x;
+          const dy = py + 0.5 - y;
+          const t = (dx * dx + dy * dy) / (r * r);
+          if (t >= 1) continue;
+          const q = py * this.w + px;
+          const gate = smoothstep(thr - band, thr + band, this.substrate[q * 4]!);
+          this.wash.deposit(q, ((dep0 * splatKernel(t)) / norm) * gate, water, pig, hide);
+        }
+      }
+    }
   }
 
   /**

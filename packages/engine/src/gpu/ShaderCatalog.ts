@@ -16,6 +16,10 @@ import paste from '../shaders/paste.wgsl?raw';
 import mixwet from '../shaders/mixwet.wgsl?raw';
 import dry from '../shaders/dry.wgsl?raw';
 import merge from '../shaders/merge.wgsl?raw';
+import wash from '../shaders/wash.wgsl?raw';
+import inkDeposit from '../shaders/ink_deposit.wgsl?raw';
+import washFlow from '../shaders/wash_flow.wgsl?raw';
+import washFix from '../shaders/wash_fix.wgsl?raw';
 
 export type ShaderName =
   | 'substrate'
@@ -27,7 +31,10 @@ export type ShaderName =
   | 'paste'
   | 'mixwet'
   | 'dry'
-  | 'merge';
+  | 'merge'
+  | 'ink_deposit'
+  | 'wash_flow'
+  | 'wash_fix';
 
 const sources: Record<string, string> = {
   'common.wgsl': common,
@@ -42,6 +49,10 @@ const sources: Record<string, string> = {
   mixwet,
   dry,
   merge,
+  'wash.wgsl': wash,
+  ink_deposit: inkDeposit,
+  wash_flow: washFlow,
+  wash_fix: washFix,
 };
 
 function resolveIncludes(src: string, seen: Set<string>): string {
@@ -59,7 +70,7 @@ export function composeShader(name: ShaderName, pigmentWgsl?: string): string {
   const src = sources[name];
   if (src === undefined) throw new Error(`Unknown shader ${name}`);
   const body = resolveIncludes(src, new Set());
-  const needsPigment = /\bpig_mix\s*\(/.test(body);
+  const needsPigment = /\bpig_(mix|layer)\s*\(/.test(body);
   if (needsPigment && !pigmentWgsl) throw new Error(`Shader ${name} needs a pigment model`);
   return (needsPigment ? pigmentWgsl + '\n' : '') + body;
 }

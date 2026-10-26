@@ -32,12 +32,12 @@ const ART: Record<string, { tip: number; end: number; w: number; trait: string }
   'wax-crayon': { tip: 16, end: 70, w: 8.6, trait: 'Thin, waxy, grainy' },
   'oil-bar': { tip: 18, end: 80, w: 17.6, trait: 'Wet impasto in a stick' },
   'colour-shaper': { tip: 22, end: 82, w: 7.2, trait: 'Smudges, adds no colour' },
-  fineliner: { tip: 11, end: 60, w: 9, trait: 'One steady width' },
-  'dip-pen': { tip: 10, end: 64, w: 8.6, trait: 'Hairline to bold' },
-  'brush-pen': { tip: 9, end: 52, w: 9.4, trait: 'Thick and thin strokes' },
-  'calligraphy-nib': { tip: 12, end: 64, w: 8.6, trait: 'Thin or thick by direction' },
-  'sumi-brush': { tip: 10, end: 67, w: 13, trait: 'Full strokes, flying white' },
-  'ink-wash': { tip: 16, end: 70, w: 40, trait: 'Thin, even washes' },
+  'lanzhu-brush': { tip: 12, end: 58, w: 9, trait: 'Leaves and stems: press, lift, turn' },
+  'goat-brush': { tip: 9, end: 70, w: 15, trait: 'Wet, full strokes that bloom' },
+  'leaf-vein-brush': { tip: 10, end: 50, w: 5.6, trait: 'Long, fine, even lines' },
+  'mountain-horse-brush': { tip: 14, end: 62, w: 11, trait: 'Texture strokes, flying white' },
+  paibi: { tip: 18, end: 72, w: 36.4, trait: 'Broad washes, skies and mist' },
+  'water-brush': { tip: 12, end: 60, w: 10, trait: 'Spreads and softens wet ink' },
 };
 
 /** The current tool laid on its side, its head and ferrule fitted into the dock button. */

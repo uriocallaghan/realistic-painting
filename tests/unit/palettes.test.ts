@@ -18,7 +18,7 @@ const channels = (hex: string) => {
 
 describe('palettes', () => {
   it('has the studio palette plus the reference palettes, each with its own name', () => {
-    expect(PALETTES).toHaveLength(45);
+    expect(PALETTES).toHaveLength(46);
     const names = PALETTES.map((p) => p.name);
     expect(new Set(names).size).toBe(names.length);
     // The first eight keep their colours, so older paintings still find them.

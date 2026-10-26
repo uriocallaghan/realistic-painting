@@ -10,7 +10,7 @@ import * as naga from 'naga-wasm';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const dir = join(here, '..', 'engine', 'src', 'shaders');
-const INCLUDES = new Set(['common.wgsl', 'layers.wgsl']);
+const INCLUDES = new Set(['common.wgsl', 'layers.wgsl', 'wash.wgsl']);
 const PIGMENT_MODELS = ['pigment_km_lite.wgsl', 'pigment_rgb_lite.wgsl'];
 
 const read = (name) => readFileSync(join(dir, name), 'utf8');
@@ -66,7 +66,7 @@ function check(label, source) {
 
 for (const f of files) {
   const src = compose(read(f));
-  if (/\bpig_mix\s*\(/.test(src)) {
+  if (/\bpig_(mix|layer)\s*\(/.test(src)) {
     for (const pm of PIGMENT_MODELS) check(`${f} + ${pm}`, read(pm) + '\n' + src);
   } else {
     check(f, src);

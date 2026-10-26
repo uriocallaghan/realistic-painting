@@ -1,0 +1,47 @@
+// Shared by the ink passes (ink_deposit, wash_flow, wash_fix). Constants mirror
+// stroke/wash.ts WASH (tests/unit/wash.test.ts checks they agree).
+//   water = (W water µm, S suspended ink µm, F fixed ink not yet in the film µm, 0)
+//   ink   = (masstone rgb of that ink, its hiding)
+
+const WASH_PIN: f32 = 0.8;
+const WASH_WET: f32 = 0.15;
+const WASH_FLOW: f32 = 0.15;
+const WASH_SOLIDS: f32 = 0.1;
+const WASH_CARRY: f32 = 0.6;
+const WASH_CARRY_FRONT: f32 = 0.25;
+const WASH_FIX_ABSORB: f32 = 2.0;
+const WASH_FIX_EDGE: f32 = 0.15;
+const WASH_EDGE_W0: f32 = 1.2;
+const WASH_EVAP: f32 = 1.5;
+const WASH_SINK: f32 = 2.0;
+const WASH_EDGE_EVAP: f32 = 0.3;
+const WASH_GLUE: f32 = 6.0;
+const WASH_GLUE_REF: f32 = 0.05;
+const WASH_GRAVITY: f32 = 3.0;
+const WASH_GRAIN: f32 = 0.7;
+const WASH_LAYER_T: f32 = 2e-4;
+const WASH_HIDING: f32 = 0.07;
+const WASH_RELIEF: f32 = 0.02;
+
+struct WashUniforms {
+  // canvas position and size of the snapshot window (texel (0,0) of the win textures)
+  win: vec4i,
+  // walls of the wash: inclusive box no water crosses (x0, y0, x1, y1)
+  box: vec4i,
+  // pixels this dispatch writes, inclusive (x0, y0, x1, y1)
+  inner: vec4i,
+  // step (s), 1 on the final step (fix everything), scattering length (µm), 0
+  params: vec4f,
+};
+
+// stroke/wash.ts inkStrength
+fn ink_strength(water: f32) -> f32 {
+  let k = 1.0 - clamp(water, 0.0, 1.0);
+  return k * k;
+}
+
+// stroke/wash.ts granulation
+fn granulation(hiding: f32, m: vec3f) -> f32 {
+  let lum = 0.2126 * m.r + 0.7152 * m.g + 0.0722 * m.b;
+  return clamp((hiding - 0.9) / 1.2, 0.0, 1.0) * smoothstep(0.02, 0.08, lum);
+}

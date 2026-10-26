@@ -6,7 +6,7 @@
  *   paint     rgba16float  linear reflectance RGB of the paint film, A = coverage
  *   height    r32float     paint thickness in µm
  *   phys      rgba16float  wetness, viscosity, roughness, hiding power of the film
- *   substrate rgba8unorm   weave relief, absorbency, fibre noise (static, seeded)
+ *   substrate rgba8unorm   relief, absorbency, tone, fibre connectivity (static, seeded)
  *   shade     rgba16float  normal.xy, ambient occlusion (derived, dirty-region updates)
  *
  * Plus a working window (≤ 1024²) that receives a snapshot of the region a
@@ -19,6 +19,7 @@ import type { CommandRecorder, GpuBackend, GpuBuffer, GpuTexture } from '../gpu/
 import { bytesPerPixel } from '../gpu/Backend';
 import type { Rect } from './Rect';
 import { clampRect } from './Rect';
+import { WaterState } from './WaterState';
 
 export const WINDOW_MAX = 1024;
 /** Paint layers a painting can hold (layers.wgsl MAX_LAYERS). */
@@ -52,6 +53,8 @@ export const SUBSTRATE_PRESETS: Record<CanvasSpec['substratePreset'], SubstrateP
   'scan-canvas-heavy': { periodPx: 8, gesso: 0.3, absorb: 0.45, reliefUm: 60, scanScale: 0.75 },
   'scan-burlap': { periodPx: 13, gesso: 0.15, absorb: 0.55, reliefUm: 95, scanScale: 1 },
   'scan-paper': { periodPx: 9, gesso: 0, absorb: 0.45, reliefUm: 16, scanScale: 1.5 },
+  'xuan-raw': { periodPx: 9, gesso: 0, absorb: 0.95, reliefUm: 10 },
+  'xuan-sized': { periodPx: 9, gesso: 0, absorb: 0.12, reliefUm: 8 },
 };
 
 /** Grounds sampled from a scanned height map rather than generated. */
@@ -72,6 +75,8 @@ export const SUBSTRATE_INDEX: Record<CanvasSpec['substratePreset'], number> = {
   'scan-canvas-heavy': 6,
   'scan-burlap': 6,
   'scan-paper': 6,
+  'xuan-raw': 7,
+  'xuan-sized': 7,
 };
 
 /** deposit.wgsl GROUND: the ground every film colour is computed over. */
@@ -107,6 +112,8 @@ export class CanvasState {
   readonly winPaint: GpuTexture;
   readonly winHeight: GpuTexture;
   readonly winPhys: GpuTexture;
+  /** Ink and water still moving in the paper of the active layer (stroke/wash.ts). */
+  readonly water: WaterState;
   /** layers.wgsl LayerStack: what the renderer and the relief composite. */
   readonly stackUniform: GpuBuffer;
   private readonly stackData = new ArrayBuffer(80);
@@ -177,6 +184,7 @@ export class CanvasState {
       format: 'rgba16float',
       usage: win,
     });
+    this.water = new WaterState(backend, this.width, this.height, this.windowSize);
   }
 
   private createPlanes(layers: number): {
@@ -283,7 +291,8 @@ export class CanvasState {
           bytesPerPixel.rgba16float +
           bytesPerPixel.rgba8unorm +
           bytesPerPixel.r32float) +
-      win * (bytesPerPixel.rgba16float * 2 + bytesPerPixel.r32float)
+      win * (bytesPerPixel.rgba16float * 2 + bytesPerPixel.r32float) +
+      this.water.memoryBytes
     );
   }
 
@@ -366,6 +375,7 @@ export class CanvasState {
       this.winPhys,
     ])
       t.destroy();
+    this.water.destroy();
     this.stackUniform.destroy();
   }
 }

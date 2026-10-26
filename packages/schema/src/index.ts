@@ -38,6 +38,8 @@ export const BrushLoadSchema = z.object({
   amount: z.number().min(0).max(1),
   /** Wetness of the carried paint, 0..1 (1 = fresh from the tube with medium). */
   wetness: z.number().min(0).max(1),
+  /** Ink brushes: how far the ink is let down with water, 0 (straight from the stone) .. 1 (clean water). */
+  water: z.number().min(0).max(1).optional(),
 });
 export type BrushLoad = z.infer<typeof BrushLoadSchema>;
 
@@ -80,6 +82,9 @@ export const CanvasSpecSchema = z.object({
     'scan-canvas-heavy',
     'scan-burlap',
     'scan-paper',
+    // Handmade xuan paper for ink: raw (absorbent, the ink spreads) and sized with alum (it stays put).
+    'xuan-raw',
+    'xuan-sized',
   ]),
   substrateSeed: z.number().int(),
   /** Colour of the primed ground, sRGB hex. Default: white-primed linen. */

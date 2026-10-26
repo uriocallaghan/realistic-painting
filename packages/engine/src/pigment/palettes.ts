@@ -335,6 +335,23 @@ export const PALETTE_SOURCES: ReadonlyArray<{
     mood: 'Record-sleeve mustard, tangerine, plum and green.',
     hex: ['#F2C14E', '#F78154', '#4D9078', '#B4436C', '#5FAD56', '#2E2E3A', '#F4EEDC'],
   },
+  {
+    id: 'sumi',
+    name: 'Sumi',
+    mood: 'Pine-soot and oil-soot ink with the old Chinese colours: indigo, ochre, rouge, cinnabar, gamboge, azurite, malachite, shell white.',
+    hex: [
+      '#17181A',
+      '#1D1A17',
+      '#2E3F57',
+      '#9C5B34',
+      '#9E2B3A',
+      '#C63A24',
+      '#E2B33A',
+      '#2A5F9E',
+      '#3E8C6A',
+      '#F2EDE2',
+    ],
+  },
 ];
 
 const srgbToLinear = (c: number) => (c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4));

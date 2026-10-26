@@ -126,6 +126,8 @@ export class Renderer {
           { binding: 5, kind: 'texture', format: 'rgba8unorm' },
           { binding: 6, kind: 'texture', format: 'r32float', array: true },
           { binding: 7, kind: 'uniform' },
+          { binding: 8, kind: 'texture', format: 'rgba32float' },
+          { binding: 9, kind: 'texture', format: 'rgba16float' },
         ],
       });
       this.pipelines.set(format, p);
@@ -150,6 +152,8 @@ export class Renderer {
         { binding: 5, texture: c.substrate },
         { binding: 6, texture: c.height_, array: true },
         { binding: 7, buffer: c.stackUniform },
+        { binding: 8, texture: c.water.water },
+        { binding: 9, texture: c.water.ink },
       ]);
       this.bindGroups.set(format, bg);
     }
@@ -178,7 +182,7 @@ export class Renderer {
       o.view.rotation,
     );
     f.set([fill[0], fill[1], fill[2], o.light.intensity * 0.5], 24);
-    this.u32.set([VIEW_MODE_INDEX[o.mode], 0, 0, 0], 28);
+    this.u32.set([VIEW_MODE_INDEX[o.mode], 0, this.canvas.activeSlot, 0], 28);
     f.set([o.background[0], o.background[1], o.background[2], o.exposure], 32);
     f.set(
       [

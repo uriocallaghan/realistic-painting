@@ -14,7 +14,7 @@ struct RenderUniforms {
   light0: vec4f,
   // fill light
   light1: vec4f,
-  // viewMode, flags, 0, 0
+  // viewMode, flags, active layer slot (the one the ink wash belongs to), 0
   mode: vec4u,
   // background rgb, exposure
   colors: vec4f,
@@ -32,11 +32,16 @@ struct RenderUniforms {
 @group(0) @binding(5) var substrateTex: texture_2d<f32>;
 @group(0) @binding(6) var heightTex: texture_2d_array<f32>;
 @group(0) @binding(7) var<uniform> S: LayerStack;
+// Ink and water still moving in the paper of the active layer (wash.wgsl).
+@group(0) @binding(8) var waterTex: texture_2d<f32>;
+@group(0) @binding(9) var inkTex: texture_2d<f32>;
 
 // The primed ground every layer's film colour was computed over (deposit.wgsl GROUND).
 const GROUND_REF: vec3f = vec3f(0.82, 0.78, 0.70);
 // Share of the key light that ambient occlusion also hides (it is a soft box).
 const KEY_AO: f32 = 0.5;
+// wash.wgsl WASH_HIDING: optical strength of ink per µm.
+const INK_HIDING: f32 = 0.07;
 // How much of the occlusion survives inside the paint film.
 const AO_IN_PAINT: f32 = 0.35;
 // Micro-tooth of the film (pigment grains): roughness variation per half pixel.
@@ -177,6 +182,7 @@ fn fs_main(in: VSOut) -> @location(0) vec4f {
   var cov = 0.0;
   var wet = 0.0;
   var finish = 0.4;
+  var water = 0.0;
   for (var i = 0u; i < min(S.info.x, MAX_LAYERS); i = i + 1u) {
     let slot = stack_slot(S, i);
     let lp = textureSampleLevel(paintTex, samp, uv, slot, 0.0);
@@ -190,7 +196,24 @@ fn fs_main(in: VSOut) -> @location(0) vec4f {
     wet = mix(wet, clamp(lq.x, 0.0, 1.0), a);
     finish = mix(finish, lq.z, a);
     cov = cov + (1.0 - cov) * a;
+    if (u32(slot) == U.mode.z) {
+      // Ink not fixed yet: a stain in the wet paper of this layer (thin
+      // Kubelka–Munk layer over what is there, as wash_fix will lay it).
+      let wv = textureLoad(waterTex, hpx, 0);
+      let wink = wv.y + wv.z;
+      if (wink > 0.0) {
+        let iv = textureLoad(inkTex, hpx, 0);
+        let m = clamp(iv.rgb, vec3f(0.004), vec3f(0.996));
+        let ks = (1.0 - m) * (1.0 - m) / (2.0 * m);
+        albedo = albedo * exp(-2.0 * ks * wink * iv.w * INK_HIDING / max(U.ground.w, 1e-3));
+      }
+      water = wv.x;
+    }
   }
+  // Wet paper turns darker and more translucent; standing water is a mirror.
+  let soaked = smoothstep(0.0, 20.0, water) * sub.g;
+  albedo = albedo * (1.0 - 0.14 * soaked);
+  let puddle = smoothstep(12.0, 60.0, water);
 
   if (!inside) {
     // Soft contact shadow around the canvas edge.
@@ -235,9 +258,9 @@ fn fs_main(in: VSOut) -> @location(0) vec4f {
   // The tool sets the finish (phys.z); fresh oil is smoother than the dried film.
   let roughPaint = clamp(finish, 0.03, 1.0) * mix(1.0, 0.6, wet) * (1.0 + GRAIN * grain)
     * (1.3 - 0.3 * gloss);
-  let rough = clamp(mix(0.85, roughPaint, cov), 0.05, 1.0);
-  let specK = gloss * cov + (1.0 - cov);
-  let f0 = vec3f(mix(0.02, mix(0.03, 0.045, wet), cov));
+  let rough = clamp(mix(mix(0.85, roughPaint, cov), 0.08, puddle), 0.05, 1.0);
+  let specK = mix(gloss * cov + (1.0 - cov), 1.2, puddle);
+  let f0 = vec3f(mix(mix(0.02, mix(0.03, 0.045, wet), cov), 0.02, puddle));
   let v = vec3f(0.0, 0.0, 1.0);
   // Light scatters inside a thick body of paint and wraps round its shoulders:
   // impasto reads as a soft, lit mass, not a hard plastic shell.
@@ -264,7 +287,8 @@ fn fs_main(in: VSOut) -> @location(0) vec4f {
   let nv = max(dot(n, v), 1e-3);
   let fres = f0 + (vec3f(1.0) - f0) * pow(1.0 - nv, 5.0);
   let keyDir = select(vec2f(0.0, 1.0), normalize(l0.xy), length(l0.xy) > 1e-3);
-  let specEnv = fres * studio_env(r, rough, keyDir) * U.light0.w * mix(0.35, 1.0, ao) * cov * gloss;
+  let specEnv = fres * studio_env(r, rough, keyDir) * U.light0.w * mix(0.35, 1.0, ao)
+    * max(cov * gloss, puddle);
 
   // Calibrate so a flat, unshadowed film under the default lamp reflects
   // exactly its albedo: the colour picked on the palette is the colour seen,

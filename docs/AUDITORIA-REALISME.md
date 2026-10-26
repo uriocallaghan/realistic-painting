@@ -380,3 +380,59 @@ moviment, el ventre del pinzell la pressiona en una làmina i els pèls només l
   de pasta, i ja hi era abans.
 - Un pinzell que comença sobre un toc humit d'un altre color hi deixa una taca fosca on es posa (pinzell brut
   concentrat on s'amunteguen els pèls).
+
+## Ronda 7 — els set sistemes, i la tinta xinesa de debò
+
+Data: 2026-10-26. La col·lecció «Ink» era de plomes i retoladors; havia de ser **tinta xinesa** (水墨). Una
+pel·lícula d'oli prima no s'hi assembla gens: la tinta és aigua que entra al paper, s'hi escampa per
+capil·laritat i deixa el carbó enganxat a les fibres. Calia un sistema de fluids nou. A més, s'ha auditat
+el motor sencer amb la llista de principis que ha passat l'usuari.
+
+### Auditoria per sistema
+
+| Sistema             | Què ha de simular                                                       | Abans                                                                                                    | Ara                                                                                                                                                                                                                                                       | Pendent                                                                                  |
+| ------------------- | ----------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| **Pigments**        | Mescla subtractiva, transparència, opacitat, concentració, contaminació | Kubelka–Munk de 3 bandes, capes òptiques (veladura / cobriment), poder cobrent per pigment, pinzell brut | + **Concentració** de la tinta: aigua del pinzell (`load.water`) i els **cinc tons** (焦浓重淡清), amb el sutge que cau més de pressa que no puja l'aigua. + Paleta **Sumi** (sutge de pi i d'oli, colors xinesos)                                        | Espectre complet (no 3 bandes); K i S separats per pigment                               |
+| **Pinzells físics** | Fibres que es deformen i se separen, pressió, inclinació, càrrega       | Cerres amb molla, flocs, separació en pressionar, inclinació, punta + reserva                            | + Pinzells xinesos: cos que guarda molta aigua, **punta més fosca que el ventre** (un traç, molts tons), pèl que s'obre en assecar-se → **飞白**                                                                                                          | La inclinació només desplaça; el pinzell no gira sobre ell mateix                        |
+| **Fluids**          | Difusió, capil·laritat, gravetat, evaporació, viscositat, tensió sup.   | Desplaçament de pasta humida, mescla humit sobre humit, anivellament; res per a líquids                  | **Nou sistema de rentat** (`stroke/wash.ts`, `wash_flow` / `wash_fix`): capil·laritat per les fibres, **tensió superficial** al front (llindar), **viscositat** de la cola, **evaporació** (més ràpida a la vora), **gravetat** sobre el relleu del paper | Gravetat d'un full inclinat (ara el paper és pla); vessaments per sobre de la superfície |
+| **Materials secs**  | Fricció, pols, adherència, desgast, deformació, partícules              | Gra (`tooth`), crestes, engrunes de cera, sense esgotar-se                                               | Sense canvis en aquesta ronda                                                                                                                                                                                                                             | Desgast de la punta al llarg del traç; pols de carbó que s'escampa fora del traç         |
+| **Superfícies**     | Relleu del paper, absorció, rugositat, orientació de fibres, tela       | Teixits generats i escanejats, absorció per gesso, imperfeccions                                         | + **Paper xuan** cru i encolat: fibres llargues de líber en una estora (canal `a` del substrat = connectivitat de fibra), formació en núvol d'un full fet a mà, absorció alta (cru) o baixa (encolat)                                                     | Orientació global de les fibres (un full fet a mà té una direcció dominant)              |
+| **Il·luminació**    | Microombres, reflexos, relleu, brillantor, canvis en assecar-se         | AO, ombres projectades, GGX + entorn, acabat per eina                                                    | + **Paper mullat** més fosc i translúcid, **bassal** que fa de mirall, tinta humida visible abans de fixar-se; la tinta fixada és una taca **sense relleu** (sense ombra de contacte)                                                                     | La tinta densa (焦墨) seca fa una lluïssor de cola una mica més marcada                  |
+| **Interaccions**    | Rehumitejar, rascar, netejar, diluir, embrutar, fusionar, aixecar       | Draps, difuminador, espàtula que rasca, pinzell que s'embruta                                            | + **Diluir** i **fusionar** amb el **pinzell d'aigua**; pintar dins un rentat humit (humit sobre humit) fa floracions; la **tinta seca és permanent** (no es pot rehumitejar ni aixecar), com la real                                                     | Assecant / paper secant per aixecar tinta humida                                         |
+
+### El model de la tinta
+
+Estat per píxel (`canvas/WaterState.ts`, només la capa activa, no es desa ni entra a l'undo): aigua **W** (µm),
+tinta en suspensió **S**, tinta ja atrapada que espera **F**, i el color (to massiu, poder cobrent) d'aquesta
+tinta. A cada pas (480 per segon de temps de document):
+
+1. **Flux** (`wash_flow.wgsl`): cada píxel intercanvia aigua amb els 8 veïns. Una fibra mullada pren aigua del
+   veí més mullat en proporció a la diferència; una de seca només quan l'aigua del costat supera un llindar
+   (tensió superficial), més baix sobre fibres ben connectades i en paper absorbent: per això el front avança
+   en filaments. La cola alenteix la tinta densa; l'aigua estancada baixa cap als buits del paper. L'aigua que
+   entra en paper sec hi porta poca tinta (les fibres la filtren): halo d'aigua més clar (水晕).
+2. **Fixació** (`wash_fix.wgsl`): evaporació i absorció cap al gruix del paper (més ràpides a la vora), tinta
+   atrapada per les fibres (més on hi ha fibres llargues, més on l'aigua és prima), pigments minerals que es
+   dipositen als buits (granulació). Quan s'asseca, tot el que queda es fixa.
+3. La tinta fixada passa a la pel·lícula normal com una **taca**: color per Kubelka–Munk sobre el que hi havia,
+   cobertura total, gairebé gens d'alçada.
+
+L'undo del traç es manté obert mentre la tinta encara corre; desfer, canviar de capa o carregar un altre
+quadre acaba el rentat a l'instant.
+
+### Errors trobats pel camí (mesurats)
+
+- **Tot negre o tot pàl·lid**: la tinta es fixava en capes molt fines a cada pas i el model de capes
+  Kubelka–Munk té un gruix mínim (t ≥ 1e-4): cada capa enfosquia de més. Ara s'acumula a F i s'afegeix a trams.
+- **Contorn negre a totes les vores**: (a) la tinta fixada aixecava uns µm de relleu i la llum en dibuixava el
+  graó amb ombra de contacte; (b) les vores es remullaven i s'assecaven a cada pas amb traces ínfimes, cadascuna
+  enfosquida pel gruix mínim. Ara la taca no té relleu i les traces invisibles no es pinten.
+- **La GPU no feia el mateix que el bessó de CPU**: l'aigua era half-float i els increments per pas
+  (evaporació ~0,007 µm) es perdien sota la resolució. Ara és float32; perfil fixat CPU vs GPU d'un mateix traç:
+  coincideixen dins del soroll del pinzell.
+
+### Proves
+
+`tests/unit/ink.test.ts`: la tinta no es perd (dins el 3 %), els tons segueixen l'aigua, el xuan cru escampa
+més que l'encolat, la tinta seca no es mou amb aigua, l'aigua sobre tinta humida l'escampa, i les constants WGSL
+coincideixen amb `stroke/wash.ts`.

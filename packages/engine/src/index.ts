@@ -45,6 +45,7 @@ export {
   brushCapacity,
 } from './brush/presets';
 export type { BrushCollection, BrushPreset, BrushShape } from './brush/presets';
+export { DEFAULT_INK_WATER, WASH } from './stroke/wash';
 export { BrushSimulator, makeLayout, stepLoad, SPLAT_FLOATS } from './brush/BristleModel';
 export type { Substep, BristleLayout, LoadState, CanvasSample } from './brush/BristleModel';
 export { StrokeScheduler } from './stroke/StrokeScheduler';

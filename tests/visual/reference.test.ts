@@ -199,8 +199,9 @@ describe('eight brushes', () => {
     const H = 150;
     const tiles: Buffer[] = [];
     const marks: Record<string, number> = {};
-    // Tools that carry no paint (blender, rag) are covered by their own test below.
-    for (const b of BRUSHES.filter((x) => x.loadsPaint)) {
+    // Tools that carry no paint (blender, rag) are covered by their own test below, ink brushes (which
+    // run a whole wash after each stroke) in tests/unit/ink.test.ts.
+    for (const b of BRUSHES.filter((x) => x.loadsPaint && x.medium !== 'ink')) {
       const c = new CpuPipeline({ width: W, height: H });
       // a loaded stroke, then the same brush dragged through it dry-ish
       c.stroke({

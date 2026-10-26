@@ -93,22 +93,9 @@ describe('dry and fluid media', { timeout: 30_000 }, () => {
     expect(c.stats().meanWet).toBeLessThan(0.1);
   });
 
-  it('ink is a thin film that still covers the canvas solidly', () => {
-    const m = measure(stroke('fineliner', 0.6), 60, 180);
-    expect(m.film).toBeLessThan(15);
-    expect(m.cov).toBeGreaterThan(0.95);
-  });
-
   it('an oil pastel builds a body of colour, unlike a pencil', () => {
     const pastel = measure(stroke('oil-pastel', 0.7), 60, 180);
     const pencil = measure(stroke('pencil-hb', 0.7), 60, 180);
     expect(pastel.film).toBeGreaterThan(pencil.film * 4);
-  });
-
-  it('a broad nib is thin along its edge and wide across it', () => {
-    // The nib is held at 45° (edge from lower left to upper right): a stroke that way is a hairline.
-    const along = measure(stroke('calligraphy-nib', 0.7, [40, 70, 110, 0]), 0, 240);
-    const across = measure(stroke('calligraphy-nib', 0.7, [40, 0, 110, 70]), 0, 240);
-    expect(across.px).toBeGreaterThan(along.px * 2);
   });
 });

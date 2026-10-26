@@ -83,13 +83,13 @@ export interface BrushPreset {
   crumble?: number;
   /**
    * How much of the surface's tooth a dry medium skips, 0..1. Paint flows into the valleys of the weave; a pencil
-   * or a pastel stick only rubs off on the peaks, and pressing harder pushes it further down. 0 for oil paint;
-   * below 0 for a fluid (ink) that floods the valleys even from a nearly empty pen.
+   * or a pastel stick only rubs off on the peaks, and pressing harder pushes it further down. 0 for oil paint
+   * and ink; below 0 for a fluid that floods the valleys even from a nearly empty tool.
    */
   tooth: number;
   /**
    * Wetness of what the tool lays, overriding the loaded paint's: 0 for graphite (it never smears or mixes), a
-   * little for wax, about 1 for fluid ink. Absent for oil paint, whose wetness is the load's.
+   * little for wax. Absent for oil paint, whose wetness is the load's (and for ink, whose water is its own).
    */
   wetness?: number;
   /**
@@ -99,11 +99,12 @@ export interface BrushPreset {
    */
   hidingGain?: number;
   /**
-   * A broad nib's edge angle to the page, radians (screen axes, y down). The nib keeps it whichever way the
-   * stroke goes, so the line is thin moving along the edge and full width across it. Absent: the tool turns
-   * with the stroke (or the stylus barrel).
+   * What the tool lays: absent for a film (oil paint, graphite, wax), 'ink' for ink and water that soak into
+   * the ground and spread through it before they fix (stroke/wash.ts).
    */
-  nibAngle?: number;
+  medium?: 'ink';
+  /** An ink brush loaded with clean water only, whatever colour is picked. */
+  waterOnly?: boolean;
   /**
    * A solid stick (pencil, pastel): it is never dipped, so it always lays its full body and never runs dry.
    */
@@ -784,184 +785,179 @@ export const COLOUR_SHAPER: BrushPreset = {
 };
 
 /* ------------------------------------------------------------------ */
-/* Ink. A fluid, strongly coloured film a few µm thick: it fills the valleys
- * of the weave, lies flat (no ridges, no crumbs) and dries quickly to a
- * satin skin. The nib or the hair is what makes each tool different. */
+/* Ink (Chinese ink painting). Soot and glue let down with water, laid with
+ * soft Chinese brushes that hold a lot of liquid. The brush lays ink and
+ * water, not a paste: the water runs through the paper and carries the ink
+ * with it until the fibres catch it (stroke/wash.ts). How dark the ink is
+ * comes from how much water it is let down with (load.water); every brush
+ * is loaded darker at the tip than in the belly, so one stroke holds several
+ * tones. As the brush runs dry its hairs part and the stroke breaks into
+ * flying white. */
 
 const INK_BASE = {
   ...HOG_BASE,
   collection: 'ink' as const,
-  tooth: -0.6,
-  hidingGain: 3,
-  // Fluid on the nib, but the water flashes off in seconds: it lies satin, not glossy like wet oil.
-  wetness: 0.4,
-  finish: 0.34,
-  crumble: 0,
+  medium: 'ink' as const,
+  tooth: 0,
+  finish: 0.7,
   groove: 0,
-  clump: 0,
-  wander: 0.002,
-  pickupRate: 0.0,
+  pickupRate: 0.04,
+  shape: 'round' as const,
+  aspect: 1,
+  lengthJitter: 0.03,
 };
 
-export const FINELINER: BrushPreset = {
+export const LANZHU_BRUSH: BrushPreset = {
   ...INK_BASE,
-  id: 'fineliner',
-  name: 'Fineliner',
-  blurb: 'A technical pen. One steady line width, whatever the pressure.',
-  shape: 'round',
-  bristleCount: 36,
-  aspect: 1,
-  lengthFactor: 0.4,
-  lengthJitter: 0,
-  stiffness: 60000,
-  damping: 500,
-  friction: 40,
-  splay: 0,
-  tipRadius: 1.1,
-  tipRadiusGain: 0.05,
-  penetration: 0.08,
-  capacity: 90,
-  reservoir: 160,
-  depositRate: 0.12,
-  sizeRange: [1, 10],
-  hairSize: 10,
-  defaultSize: 3,
-};
-
-export const DIP_PEN: BrushPreset = {
-  ...INK_BASE,
-  id: 'dip-pen',
-  name: 'Dip Pen',
-  blurb: 'A flexible steel nib. Hairlines that swell into bold strokes as you press.',
-  shape: 'round',
-  bristleCount: 40,
-  aspect: 1,
-  lengthFactor: 0.9,
-  lengthJitter: 0,
-  stiffness: 30000,
-  damping: 300,
-  friction: 40,
-  splay: 0.9,
-  tipRadius: 0.5,
+  id: 'lanzhu-brush',
+  name: 'Orchid & Bamboo',
+  blurb:
+    'A springy wolf-and-goat round with a sharp point. Leaves, stems, orchids: press, lift, turn.',
+  bristleCount: 110,
+  lengthFactor: 2.4,
+  stiffness: 6000,
+  damping: 130,
+  friction: 80,
+  splay: 0.5,
+  tipRadius: 0.8,
   tipRadiusGain: 1.2,
   penetration: 0.3,
-  capacity: 120,
-  reservoir: 30,
+  capacity: 420,
+  reservoir: 14,
   depositRate: 0.1,
-  sizeRange: [2, 20],
-  hairSize: 20,
-  defaultSize: 6,
+  clump: 0.25,
+  wander: 0.015,
+  sizeRange: [4, 80],
+  hairSize: 36,
+  defaultSize: 20,
 };
 
-export const BRUSH_PEN: BrushPreset = {
+export const GOAT_BRUSH: BrushPreset = {
   ...INK_BASE,
-  id: 'brush-pen',
-  name: 'Brush Pen',
-  blurb: 'A springy felt-and-hair tip. Thick and thin calligraphic strokes.',
-  shape: 'round',
-  bristleCount: 70,
-  aspect: 1,
+  id: 'goat-brush',
+  name: 'Goat-hair Brush',
+  blurb: 'Soft, absorbent goat hair with a big belly. Wet, full strokes that bloom into the paper.',
+  bristleCount: 160,
   lengthFactor: 2.2,
-  lengthJitter: 0.01,
-  stiffness: 7000,
-  damping: 140,
+  stiffness: 2500,
+  damping: 100,
   friction: 70,
-  splay: 0.45,
-  tipRadius: 0.8,
-  tipRadiusGain: 1.1,
-  penetration: 0.3,
-  capacity: 80,
-  reservoir: 120,
-  depositRate: 0.1,
-  sizeRange: [3, 40],
-  hairSize: 30,
-  defaultSize: 12,
-};
-
-export const SUMI_BRUSH: BrushPreset = {
-  ...INK_BASE,
-  id: 'sumi-brush',
-  name: 'Sumi Brush',
-  blurb: 'A big soft goat-hair round. Wet, full strokes that end in flying-white streaks.',
-  shape: 'round',
-  bristleCount: 140,
-  aspect: 1,
-  lengthFactor: 2.0,
-  lengthJitter: 0.05,
-  stiffness: 3500,
-  damping: 110,
-  friction: 80,
-  splay: 0.55,
-  tipRadius: 0.8,
-  tipRadiusGain: 1.1,
-  penetration: 0.25,
-  capacity: 46,
-  reservoir: 9,
-  depositRate: 0.14,
-  pickupRate: 0.12,
-  clump: 0.35,
-  tooth: 0,
+  splay: 0.65,
+  tipRadius: 0.85,
+  tipRadiusGain: 1.3,
+  penetration: 0.35,
+  capacity: 600,
+  reservoir: 20,
+  depositRate: 0.09,
+  clump: 0.3,
   wander: 0.02,
   sizeRange: [8, 160],
   hairSize: 48,
-  defaultSize: 36,
+  defaultSize: 40,
 };
 
-export const CALLIGRAPHY_NIB: BrushPreset = {
+export const LEAF_VEIN_BRUSH: BrushPreset = {
   ...INK_BASE,
-  id: 'calligraphy-nib',
-  name: 'Broad Nib',
-  blurb: 'A square-cut calligraphy nib held at 45°. Thin or thick depending on the direction.',
-  shape: 'flat',
-  nibAngle: -Math.PI / 4,
-  bristleCount: 90,
-  aspect: 0.07,
-  lengthFactor: 0.5,
-  lengthJitter: 0,
-  stiffness: 50000,
-  damping: 450,
-  friction: 40,
-  splay: 0,
-  tipRadius: 0.9,
-  tipRadiusGain: 0.2,
-  penetration: 0.08,
-  capacity: 30,
-  reservoir: 40,
+  id: 'leaf-vein-brush',
+  name: 'Leaf-vein Brush',
+  blurb: 'A slim wolf-hair liner. Veins, whiskers, outlines: long even lines from a full tip.',
+  bristleCount: 40,
+  lengthFactor: 3,
+  lengthJitter: 0.02,
+  stiffness: 7000,
+  damping: 140,
+  friction: 70,
+  splay: 0.25,
+  tipRadius: 0.6,
+  tipRadiusGain: 0.8,
+  penetration: 0.25,
+  capacity: 260,
+  reservoir: 18,
   depositRate: 0.1,
-  sizeRange: [4, 60],
-  hairSize: 40,
-  defaultSize: 16,
+  clump: 0.1,
+  wander: 0.008,
+  sizeRange: [2, 24],
+  hairSize: 16,
+  defaultSize: 5,
 };
 
-export const INK_WASH: BrushPreset = {
+export const MOUNTAIN_HORSE_BRUSH: BrushPreset = {
   ...INK_BASE,
-  id: 'ink-wash',
-  name: 'Wash Brush',
-  blurb: 'A soft flat for diluted ink. Thin, transparent washes that pool at the edges.',
+  id: 'mountain-horse-brush',
+  name: 'Mountain-horse Brush',
+  blurb:
+    'Stiff, coarse hair that holds little. Rocks, bark and texture strokes that break into flying white.',
+  bristleCount: 90,
+  lengthFactor: 1.6,
+  lengthJitter: 0.08,
+  stiffness: 11000,
+  damping: 160,
+  friction: 100,
+  splay: 0.45,
+  tipRadius: 0.7,
+  tipRadiusGain: 0.8,
+  penetration: 0.2,
+  capacity: 160,
+  reservoir: 5,
+  depositRate: 0.14,
+  clump: 0.55,
+  wander: 0.03,
+  sizeRange: [6, 120],
+  hairSize: 40,
+  defaultSize: 28,
+};
+
+export const PAIBI_BRUSH: BrushPreset = {
+  ...INK_BASE,
+  id: 'paibi',
+  name: 'Paibi Wash Brush',
+  blurb: 'A row of goat brushes bound flat. Skies, mist and grounds in broad, even washes.',
   shape: 'flat',
-  finish: 0.4,
-  bristleCount: 180,
-  aspect: 0.2,
-  lengthFactor: 1.5,
+  bristleCount: 200,
+  aspect: 0.18,
+  lengthFactor: 1.6,
   lengthJitter: 0.02,
   stiffness: 2600,
   damping: 110,
   friction: 60,
-  splay: 0.15,
+  splay: 0.12,
   tipRadius: 0.8,
-  tipRadiusGain: 1.0,
-  penetration: 0.15,
-  capacity: 34,
-  reservoir: 24,
-  depositRate: 0.09,
-  pickupRate: 0.18,
-  clump: 0.05,
-  tooth: -0.3,
-  hidingGain: 0.9,
+  tipRadiusGain: 1,
+  penetration: 0.18,
+  capacity: 480,
+  reservoir: 16,
+  depositRate: 0.08,
+  clump: 0.08,
   wander: 0.006,
-  sizeRange: [8, 240],
-  hairSize: 48,
-  defaultSize: 40,
+  sizeRange: [20, 360],
+  hairSize: 60,
+  defaultSize: 90,
+};
+
+/** Clean water on a soft brush: it carries no ink, it dilutes, spreads and blooms the wet ink it meets. */
+export const WATER_BRUSH: BrushPreset = {
+  ...INK_BASE,
+  id: 'water-brush',
+  name: 'Water Brush',
+  blurb: 'Clean water. Softens and spreads wet ink, opens blooms; dry ink stays where it is.',
+  waterOnly: true,
+  bristleCount: 120,
+  lengthFactor: 2,
+  stiffness: 3000,
+  damping: 110,
+  friction: 70,
+  splay: 0.5,
+  tipRadius: 0.85,
+  tipRadiusGain: 1.2,
+  penetration: 0.3,
+  capacity: 560,
+  reservoir: 18,
+  depositRate: 0.1,
+  clump: 0.2,
+  wander: 0.015,
+  sizeRange: [6, 120],
+  hairSize: 40,
+  defaultSize: 30,
 };
 
 export const BRUSHES: readonly BrushPreset[] = [
@@ -988,16 +984,26 @@ export const BRUSHES: readonly BrushPreset[] = [
   WAX_CRAYON,
   OIL_BAR,
   COLOUR_SHAPER,
-  FINELINER,
-  DIP_PEN,
-  BRUSH_PEN,
-  CALLIGRAPHY_NIB,
-  SUMI_BRUSH,
-  INK_WASH,
+  LANZHU_BRUSH,
+  GOAT_BRUSH,
+  LEAF_VEIN_BRUSH,
+  MOUNTAIN_HORSE_BRUSH,
+  PAIBI_BRUSH,
+  WATER_BRUSH,
 ];
 
+/** Tools that were replaced, by the tool that took their place (saved brush settings still open). */
+const RENAMED: Readonly<Record<string, string>> = {
+  fineliner: 'leaf-vein-brush',
+  'dip-pen': 'leaf-vein-brush',
+  'brush-pen': 'lanzhu-brush',
+  'calligraphy-nib': 'lanzhu-brush',
+  'sumi-brush': 'goat-brush',
+  'ink-wash': 'paibi',
+};
+
 export function brushById(id: string): BrushPreset {
-  const b = BRUSHES.find((x) => x.id === id);
+  const b = BRUSHES.find((x) => x.id === (RENAMED[id] ?? id));
   if (!b) throw new Error(`Unknown brush ${id}`);
   return b;
 }

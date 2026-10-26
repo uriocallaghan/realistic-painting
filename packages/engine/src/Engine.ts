@@ -300,6 +300,7 @@ export class Engine {
 
   /** Advance document time by `seconds` and run the drying passes for it (Lab scenes). */
   advanceTime(seconds: number): void {
+    this.settleInk();
     this.doc.documentTime += seconds * 1000;
     this.pipeline.tickDrying(seconds + 1, this.doc.documentTime / 1000);
     this.dirty = true;
@@ -428,6 +429,13 @@ export class Engine {
       if (splats > 0) this.dirty = true;
     }
     if (this.pipeline.tickDrying(dtWall, this.doc.documentTime / 1000)) this.dirty = true;
+    if (this.pipeline.tickWash(dtWall, (rec, rect) => this.history.markDirty(rec, rect)))
+      this.dirty = true;
+    if (this.settling && !this.pipeline.washActive) {
+      const s = this.settling;
+      this.settling = null;
+      this.closeStroke(s);
+    }
 
     const s = this.stats;
     s.pendingSubsteps = this.scheduler.pending;
@@ -527,6 +535,13 @@ export class Engine {
 
   beginStroke(start: StrokeStart, first: StrokeSample): void {
     if (this.activeStroke) this.endStroke();
+    // Painting into wet ink is the point: the previous stroke's record closes, the wash goes on and
+    // what it changes from now on belongs to this stroke.
+    if (this.settling) {
+      const prev = this.settling;
+      this.settling = null;
+      this.closeStroke(prev);
+    }
     // Painting on a hidden layer would be painting blind: show it.
     const layer = this.layerById(this.doc.activeLayer);
     if (layer && !layer.visible) this.updateLayer(layer.id, { visible: true });
@@ -578,13 +593,27 @@ export class Engine {
     // Flush whatever input is still queued so the stroke is complete.
     const timings: Promise<Map<string, number> | null>[] = [];
     while (this.scheduler.pending) this.processSubsteps(this.scheduler.take(), timings);
-    const rec = this.backend.beginCommands('end-stroke');
-    const tiles = this.history.endStroke(rec);
-    void rec.submit();
     this.pipeline.endStroke();
     this.sim = null;
     this.activePreset = null;
     this.activeStroke = null;
+    // Ink keeps spreading after the brush lifts: the stroke's undo record stays open (and takes the
+    // tiles the wash changes) until the paper is dry or something else needs a settled surface.
+    if (this.pipeline.washActive) {
+      this.settling = stroke;
+      return;
+    }
+    this.closeStroke(stroke);
+  }
+
+  /** A finished stroke whose ink is still spreading; its undo record is still open. */
+  private settling: Stroke | null = null;
+
+  /** Close the stroke's undo record and keep it in the document. */
+  private closeStroke(stroke: Stroke): void {
+    const rec = this.backend.beginCommands('end-stroke');
+    const tiles = this.history.endStroke(rec);
+    void rec.submit();
     if (tiles.length === 0 || this.strokeRect === null) {
       // The brush never touched the canvas (hover, zero pressure): nothing to record.
       return;
@@ -604,14 +633,28 @@ export class Engine {
 
   /* ------------------------------------------------------------ undo */
 
+  /** Run the ink wash to the end now and close the stroke it belonged to. */
+  settleInk(): void {
+    if (this.pipeline.washActive) {
+      this.pipeline.finishWash((rec, rect) => this.history.markDirty(rec, rect));
+      this.dirty = true;
+    }
+    if (this.settling) {
+      const s = this.settling;
+      this.settling = null;
+      this.closeStroke(s);
+    }
+  }
+
   get canUndo(): boolean {
-    return this.history.canUndo;
+    return this.history.canUndo || this.settling !== null;
   }
   get canRedo(): boolean {
     return this.history.canRedo;
   }
 
   undo(): void {
+    this.settleInk();
     if (!this.history.canUndo) return;
     const rec = this.backend.beginCommands('undo');
     const res = this.history.undo(rec);
@@ -633,6 +676,7 @@ export class Engine {
   }
 
   redo(): void {
+    this.settleInk();
     if (!this.history.canRedo) return;
     const rec = this.backend.beginCommands('redo');
     const res = this.history.redo(rec);
@@ -714,6 +758,7 @@ export class Engine {
   addLayer(): string | null {
     if (this.doc.layers.length >= MAX_LAYERS) return null;
     if (this.activeStroke) this.endStroke();
+    this.settleInk();
     const used = new Set(this.slotOf.values());
     let slot = 0;
     while (used.has(slot)) slot++;
@@ -735,6 +780,7 @@ export class Engine {
     const slot = this.slotOf.get(id);
     if (slot === undefined) return;
     if (this.activeStroke) this.endStroke();
+    this.settleInk();
     this.doc.activeLayer = id;
     this.canvasState.setActiveSlot(slot);
     this.layersChanged();
@@ -766,6 +812,7 @@ export class Engine {
     const i = this.doc.layers.findIndex((l) => l.id === id);
     if (i < 0 || this.doc.layers.length <= 1) return false;
     if (this.activeStroke) this.endStroke();
+    this.settleInk();
     const slot = this.slotOf.get(id)!;
     this.doc.layers.splice(i, 1);
     this.slotOf.delete(id);
@@ -793,6 +840,7 @@ export class Engine {
     const i = this.doc.layers.findIndex((l) => l.id === id);
     if (i <= 0) return false;
     if (this.activeStroke) this.endStroke();
+    this.settleInk();
     const top = this.doc.layers[i]!;
     const low = this.doc.layers[i - 1]!;
     const ts = this.slotOf.get(top.id)!;
@@ -912,6 +960,7 @@ export class Engine {
   /** Start a fresh document (same size reuses the GPU state; a new size rebuilds it). */
   async newDocument(spec?: Partial<CanvasSpec>, title?: string): Promise<void> {
     if (this.activeStroke) this.endStroke();
+    this.settleInk();
     const doc = createEmptyDocument({ title, canvas: spec });
     await this.installDocument(doc, []);
     this.scheduleDocSave();
@@ -937,6 +986,7 @@ export class Engine {
     if (!this.persistence) return;
     if (id === this.doc.id) {
       if (this.activeStroke) this.endStroke();
+      this.settleInk();
       await this.persistChain;
       await this.persistence.deleteDocument(id);
       await this.newDocument({ ...this.doc.canvas }, 'Untitled Painting');
@@ -949,6 +999,7 @@ export class Engine {
   async loadDocument(id: string): Promise<boolean> {
     if (!this.persistence) return false;
     if (this.activeStroke) this.endStroke();
+    this.settleInk();
     await this.persistChain;
     const doc = await this.persistence.loadDocument(id);
     if (!doc) return false;

@@ -352,139 +352,98 @@ function colourShaper(id) {
 
 /* ---- ink ---------------------------------------------------------- */
 
-/** A technical pen: a plastic barrel, a steel cone and the fine tube that draws. */
-function fineliner(id) {
+/**
+ * A Chinese brush: a bamboo handle with its nodes, a horn or bone collar, and a tuft of hair that swells
+ * into a belly and closes to a point. `head` is the tuft's width at its widest, `tip`/`base` where it
+ * starts and meets the collar; `coarse` draws fewer, straighter, brighter hairs (stiff horse hair).
+ */
+function chineseBrush(id, { head, tip, base, handle, nodes, coarse = false, belly = 1, seed }) {
   return svg(id, (c) => {
     const out = [];
-    out.push(...rod(c, 9, 9, 52, 200, 2, 21));
-    // Grip section, ribbed.
-    out.push(paint(taper(7.6, 9, 32, 52), c.rod));
-    for (let y = 36; y < 50; y += 2.2)
-      out.push(line(`M${f(C - 3.8)} ${y} H${f(C + 3.8)}`, 0.12, 0.4));
-    // Steel cone and tube.
-    out.push(paint(taper(1.4, 7.6, 20, 32), c.tube));
-    out.push(fill(bar(C - 0.45, C + 0.45, 11, 21), 0.85));
-    out.push(fill(bar(C - 0.12, C + 0.12, 11, 30), 0.5));
-    // The ink chamber and fibre feed seen through the barrel.
-    out.push(fill(bar(C - 2.6, C + 2.6, 56, 190, 2), 0.1));
-    out.push(fill(bar(C - 0.8, C + 0.8, 26, 60), 0.22));
-    return out;
-  });
-}
-
-/** A pointed steel nib in a holder: the slit, the breather hole, the shoulders. */
-function dipPen(id) {
-  return svg(id, (c) => {
-    const out = [];
-    out.push(...rod(c, 8.4, 5.6, 64, 280, 5, 31));
-    out.push(...tube(c, 8.6, 8.4, 46, 64, [0.18, 0.82]));
-    const nib = `M${C} 10 C${f(C + 1.2)} 18 ${f(C + 3.2)} 26 ${f(C + 3.6)} 34 L${f(C + 3.2)} 48 L${f(C - 3.2)} 48 L${f(C - 3.6)} 34 C${f(C - 3.2)} 26 ${f(C - 1.2)} 18 ${C} 10 Z`;
-    out.push(fill(nib, 0.7));
-    out.push(fill(nib, 0.15, ` filter="${c.halo}"`));
-    out.push(dark(`M${C} 11 L${f(C + 0.12)} 27 L${f(C - 0.12)} 27 Z`, 0.75));
-    out.push(dark(`M${C} 27.4 m-0.9 0 a0.9 1.2 0 1 0 1.8 0 a0.9 1.2 0 1 0 -1.8 0`, 0.7));
-    // Shoulders and the embossed arc.
-    out.push(line(`M${f(C - 3.4)} 36 Q${C} 33.5 ${f(C + 3.4)} 36`, 0.5, 0.35));
-    return out;
-  });
-}
-
-/** A brush pen: a fine pointed tip of fibre and hair in a pen barrel. */
-function brushPen(id) {
-  return svg(id, (c) => {
-    const out = [];
-    out.push(...rod(c, 9.4, 9.4, 50, 200, 2, 41));
-    out.push(...tube(c, 6.4, 8.4, 38, 50, [0.25]));
-    out.push(...hair(c, 6, 9, 39, (t) => Math.pow(t, 0.62) * (1 - 0.15 * t), 22, 41, 0.18));
-    out.push(fill(bar(C - 2.8, C + 2.8, 54, 190, 2), 0.1));
-    return out;
-  });
-}
-
-/** A broad, square-cut nib with its brass reservoir under it, in a holder. */
-function broadNib(id) {
-  return svg(id, (c) => {
-    const out = [];
-    out.push(...rod(c, 8.4, 5.6, 64, 280, 5, 51));
-    out.push(...tube(c, 8.6, 8.4, 46, 64, [0.18, 0.82]));
-    const nib = poly([
-      [C - 3.2, 12],
-      [C + 3.2, 12],
-      [C + 3.4, 30],
-      [C + 3.6, 48],
-      [C - 3.6, 48],
-      [C - 3.4, 30],
-    ]);
-    out.push(fill(nib, 0.66));
-    out.push(fill(nib, 0.15, ` filter="${c.halo}"`));
-    // The square edge, a little brighter where it is ground.
-    out.push(line(`M${f(C - 3.2)} 12.2 H${f(C + 3.2)}`, 0.95, 0.5));
-    out.push(dark(`M${C} 12.5 L${f(C + 0.12)} 24 L${f(C - 0.12)} 24 Z`, 0.7));
-    // Reservoir clip, seen through the nib.
-    out.push(
-      fill(
-        poly([
-          [C - 1.6, 17],
-          [C + 1.6, 17],
-          [C + 2.2, 34],
-          [C - 2.2, 34],
-        ]),
-        0.25,
-      ),
-    );
-    out.push(dark(`M${C} 30 m-0.7 0 a0.7 0.7 0 1 0 1.4 0 a0.7 0.7 0 1 0 -1.4 0`, 0.6));
-    return out;
-  });
-}
-
-/** A big goat-hair round on a bamboo handle, its nodes and the lacquered horn collar. */
-function sumi(id) {
-  return svg(id, (c) => {
-    const out = [];
-    out.push(...rod(c, 10, 9.4, 66, 285, 3, 61));
-    for (const y of [120, 205, 270]) {
-      out.push(line(`M${f(C - 4.9)} ${y} Q${C} ${y + 1.2} ${f(C + 4.9)} ${y}`, 0.32, 0.7));
+    const col = base + 12;
+    out.push(...rod(c, handle, handle * 0.92, col, 285, 3, seed));
+    for (const y of nodes) {
       out.push(
-        line(`M${f(C - 4.9)} ${y + 1.4} Q${C} ${y + 2.4} ${f(C + 4.9)} ${y + 1.4}`, 0.12, 0.4),
+        line(`M${f(C - handle / 2)} ${y} Q${C} ${y + 1.2} ${f(C + handle / 2)} ${y}`, 0.32, 0.7),
+      );
+      out.push(
+        line(
+          `M${f(C - handle / 2)} ${y + 1.4} Q${C} ${y + 2.4} ${f(C + handle / 2)} ${y + 1.4}`,
+          0.12,
+          0.4,
+        ),
       );
     }
     // Horn collar: denser than bamboo, not metal.
-    out.push(fill(taper(13, 10.4, 54, 67), 0.3));
-    out.push(line(`M${f(C - 6.4)} 55 Q${C} 56.5 ${f(C + 6.4)} 55`, 0.5, 0.6));
+    const cw = Math.max(head * 0.95, handle + 0.6);
+    out.push(fill(taper(cw, handle + 0.4, base, col), 0.3));
     out.push(
-      ...hair(
-        c,
-        13,
-        10,
-        55,
-        (t) => Math.sin(Math.min(1, t * 1.25) * Math.PI * 0.5) ** 0.8 * (1 - 0.1 * t),
-        46,
-        61,
-        0.15,
+      line(
+        `M${f(C - cw / 2)} ${base + 1} Q${C} ${base + 2.5} ${f(C + cw / 2)} ${base + 1}`,
+        0.5,
+        0.6,
       ),
     );
+    const shape = (t) =>
+      Math.sin(Math.min(1, t * (1.1 + 0.3 * belly)) * Math.PI * 0.5) ** (0.8 * belly) *
+      (1 - 0.12 * t);
+    out.push(...hair(c, head, tip, base + 1, shape, coarse ? 24 : 46, seed, coarse ? 0.3 : 0.15));
+    if (coarse) {
+      // Stiff hairs stand out of the tuft at the point.
+      const r = rng(seed + 1);
+      for (let k = 0; k < 7; k++) {
+        const x = C + (r() - 0.5) * head * 0.5;
+        out.push(
+          line(
+            `M${f(x)} ${f(tip + 2 + r() * 4)} L${f(x + (r() - 0.5) * 2.4)} ${f(tip - 1 - r() * 3)}`,
+            0.35,
+            0.3,
+          ),
+        );
+      }
+    }
     return out;
   });
 }
 
-/** A hake: a wide, thin goat-hair flat sewn into a flat wooden handle. */
-function hake(id) {
+/** A paibi: several goat brushes on bamboo tubes bound side by side into one wide flat brush. */
+function paibi(id) {
   return svg(id, (c) => {
     const out = [];
-    const W = 38;
-    // The flat handle, widest at the hair.
-    out.push(paint(taper(W + 2, 16, 52, 130, 4), c.rod));
-    for (let i = 0; i < 6; i++) {
-      const u = (i + 0.5) / 6 - 0.5;
-      out.push(line(`M${f(C + u * W)} 56 L${f(C + u * 15)} 126`, 0.06, 0.35));
+    const n = 7;
+    const tw = 5.2;
+    const W = n * tw;
+    for (let k = 0; k < n; k++) {
+      const x = C - W / 2 + (k + 0.5) * tw;
+      out.push(paint(bar(x - tw / 2 + 0.25, x + tw / 2 - 0.25, 56, 150, 1.6), c.rod));
+      out.push(line(`M${f(x - tw / 2 + 0.3)} 57 V149`, 0.16, 0.25));
     }
-    // Stitching across and the hanging hole.
-    for (const y of [55, 58.4])
-      for (let x = C - W / 2 + 1.5; x < C + W / 2 - 1; x += 2.6)
-        out.push(line(`M${f(x)} ${y} h1.3`, 0.42, 0.35));
-    out.push(dark(`M${C} 118 m-1.6 0 a1.6 1.6 0 1 0 3.2 0 a1.6 1.6 0 1 0 -3.2 0`, 0.6));
-    out.push(line(`M${C} 118 m-1.6 0 a1.6 1.6 0 1 0 3.2 0 a1.6 1.6 0 1 0 -3.2 0`, 0.3, 0.4));
-    out.push(...hair(c, W, 16, 54, (t) => 0.9 + 0.1 * Math.min(1, t * 3), 70, 71, 0.13));
+    // Cord binding the tubes, twice.
+    for (const y of [70, 128]) {
+      out.push(fill(bar(C - W / 2 - 0.4, C + W / 2 + 0.4, y, y + 2.4), 0.34));
+      for (let x = C - W / 2; x < C + W / 2; x += 1.6)
+        out.push(line(`M${f(x)} ${y} l1 2.4`, 0.3, 0.25));
+    }
+    out.push(...hair(c, W - 1, 18, 57, (t) => 0.9 + 0.1 * Math.min(1, t * 3), 80, 71, 0.13));
+    return out;
+  });
+}
+
+/** A water brush: a clear reservoir barrel you squeeze, a nylon tip; the water shows with its meniscus. */
+function waterBrush(id) {
+  return svg(id, (c) => {
+    const out = [];
+    // Clear barrel: only its walls show, and the water inside it.
+    out.push(line(`M${f(C - 5)} 54 V184 Q${C} 190 ${f(C + 5)} 184 V54`, 0.5, 0.5));
+    out.push(fill(bar(C - 4.6, C + 4.6, 78, 186, 4), 0.16));
+    out.push(line(`M${f(C - 4.6)} 78 Q${C} 80.5 ${f(C + 4.6)} 78`, 0.6, 0.5));
+    for (const y of [100, 130, 160])
+      out.push(line(`M${f(C - 5)} ${y} h1.6 M${f(C + 3.4)} ${y} h1.6`, 0.3, 0.35));
+    // Grip cone and the valve.
+    out.push(paint(taper(6.6, 10, 40, 54), c.rod));
+    out.push(fill(bar(C - 1, C + 1, 42, 60), 0.3));
+    out.push(...tube(c, 4.6, 6.6, 34, 41, [0.5]));
+    out.push(...hair(c, 5.2, 12, 35, (t) => Math.pow(t, 0.55) * (1 - 0.1 * t), 24, 81, 0.2));
     return out;
   });
 }
@@ -551,12 +510,47 @@ const TOOLS = {
       seed: 10,
     }),
   'colour-shaper': () => colourShaper('colour-shaper'),
-  fineliner: () => fineliner('fineliner'),
-  'dip-pen': () => dipPen('dip-pen'),
-  'brush-pen': () => brushPen('brush-pen'),
-  'calligraphy-nib': () => broadNib('calligraphy-nib'),
-  'sumi-brush': () => sumi('sumi-brush'),
-  'ink-wash': () => hake('ink-wash'),
+  'lanzhu-brush': () =>
+    chineseBrush('lanzhu-brush', {
+      head: 9,
+      tip: 12,
+      base: 46,
+      handle: 7,
+      nodes: [110, 200, 262],
+      seed: 61,
+    }),
+  'goat-brush': () =>
+    chineseBrush('goat-brush', {
+      head: 15,
+      tip: 9,
+      base: 58,
+      handle: 10,
+      nodes: [125, 210, 272],
+      belly: 1.3,
+      seed: 62,
+    }),
+  'leaf-vein-brush': () =>
+    chineseBrush('leaf-vein-brush', {
+      head: 4.4,
+      tip: 10,
+      base: 38,
+      handle: 5.6,
+      nodes: [96, 180, 250],
+      seed: 63,
+    }),
+  'mountain-horse-brush': () =>
+    chineseBrush('mountain-horse-brush', {
+      head: 11,
+      tip: 18,
+      base: 50,
+      handle: 8.6,
+      nodes: [118, 205],
+      coarse: true,
+      belly: 0.8,
+      seed: 64,
+    }),
+  paibi: () => paibi('paibi'),
+  'water-brush': () => waterBrush('water-brush'),
 };
 
 for (const [id, draw] of Object.entries(TOOLS)) {

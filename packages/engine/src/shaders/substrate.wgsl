@@ -3,11 +3,12 @@
 // gesso filling, fibre micro-noise and an absorbency map; jute and oil paper
 // variants; grounds sampled from scanned height maps of real fabric and
 // paper; and the imperfections of a hand-primed ground.
-//   r = relief 0..1   g = absorbency 0..1   b = tone variation (fibres, stains)   a = 1
+//   r = relief 0..1   g = absorbency 0..1   b = tone variation (fibres, stains)
+//   a = fibre connectivity: how readily water runs through the ground (wash_flow.wgsl)
 
 struct SubstrateParams {
   // width, height, preset (0 linen-fine, 1 linen-medium, 2 cotton-coarse, 3 panel-smooth,
-  // 4 jute-coarse, 5 oil-paper, 6 scanned), 0
+  // 4 jute-coarse, 5 oil-paper, 6 scanned, 7 xuan paper), 0
   size: vec4i,
   // seed, thread period (px), gesso fill 0..1, absorb base
   params: vec4f,
@@ -22,6 +23,33 @@ struct SubstrateParams {
 
 fn wrap2(i: vec2i, d: vec2i) -> vec2i {
   return ((i % d) + d) % d;
+}
+
+// Handmade xuan paper: long bast fibres laid at random in a mat of shorter
+// ones. Returns the fibre density at `fp` (0 between fibres, ~1 on one).
+// CpuPipeline xuanFibres mirrors it.
+fn xuan_fibres(fp: vec2f, seed: f32) -> f32 {
+  let C = 9.0;
+  let cell = floor(fp / C);
+  var dens = 0.0;
+  for (var j = -3; j <= 3; j = j + 1) {
+    for (var i = -3; i <= 3; i = i + 1) {
+      let c = cell + vec2f(f32(i), f32(j));
+      for (var k = 0; k < 2; k = k + 1) {
+        let s = c + vec2f(f32(k) * 17.3 + seed, seed * 0.7);
+        let centre = (c + vec2f(hash21(s), hash21(s + 3.7))) * C;
+        let ang = hash21(s + 7.1) * PI;
+        let dir = vec2f(cos(ang), sin(ang));
+        let half = 6.0 + 20.0 * hash21(s + 11.9);
+        let d = fp - centre;
+        let along = clamp(dot(d, dir), -half, half);
+        let off = d - dir * along;
+        let thick = 0.5 + 0.7 * hash21(s + 5.3);
+        dens = dens + exp(-dot(off, off) / (thick * thick)) * (0.5 + 0.5 * hash21(s + 9.1));
+      }
+    }
+  }
+  return dens;
 }
 
 // Bilinear, wrapping sample of the scan at canvas position `fp`.
@@ -95,11 +123,29 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
 
   // Absorbency: gesso applied unevenly with a brush.
   var absorb = P.params.w + (vnoise(fp / 23.0 + seed * 7.0) - 0.5) * 0.4 + (vnoise(fp / 3.0 + seed) - 0.5) * 0.1;
+  // Water runs as easily everywhere on a woven or primed ground.
+  var conn = 1.0;
+  // Xuan paper: almost flat, a fibre mat with the cloudy formation of a
+  // handmade sheet; the fibres carry water (and ink) further than the mat.
+  let paper = preset == 7;
+  var dens = 0.0;
+  if (paper) {
+    dens = min(xuan_fibres(fp, seed), 1.5);
+    let cloud = vnoise(fp / 40.0 + seed * 5.0);
+    relief = 0.42 + 0.18 * dens + (vnoise(fp / 2.0 + seed) - 0.5) * 0.12
+      + (vnoise(fp / 14.0 + seed * 2.0) - 0.5) * 0.12 + (fiber - 0.5) * 0.05;
+    absorb = P.params.w + (cloud - 0.5) * 0.12;
+    conn = clamp((0.3 + 0.8 * min(dens, 1.0) + 0.2 * (vnoise(fp / 6.0 + seed * 3.0) - 0.5)) * (0.8 + 0.4 * cloud), 0.1, 1.0);
+  }
 
   // Imperfections of a hand-primed ground.
   let k = P.extra.x;
   var tone = select(fiber, mix(fiber, relief, 0.5), preset == 6);
-  if (k > 0.0) {
+  if (paper) {
+    // Bast fibres are a little darker than the mat (the specks of a raw sheet).
+    tone = 0.85 + 0.15 * vnoise(fp / 40.0 + seed * 5.0) - 0.1 * smoothstep(0.6, 1.3, dens) * fiber;
+  }
+  if (k > 0.0 && !paper) {
     // Gesso laid on with a wide brush: long soft ridges in one direction.
     let ang = seed * 1.7;
     let dir = vec2f(cos(ang), sin(ang));
@@ -120,5 +166,5 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
   }
   relief = clamp(relief, 0.0, 1.0);
 
-  textureStore(outTex, p, vec4f(relief, clamp(absorb, 0.0, 1.0), tone, 1.0));
+  textureStore(outTex, p, vec4f(relief, clamp(absorb, 0.0, 1.0), tone, conn));
 }

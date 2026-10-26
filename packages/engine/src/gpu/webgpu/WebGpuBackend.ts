@@ -303,7 +303,10 @@ export class WebGpuBackend implements GpuBackend {
           break;
         case 'texture':
           e.texture = {
-            sampleType: b.format === 'r32float' ? 'unfilterable-float' : 'float',
+            sampleType:
+              b.format === 'r32float' || b.format === 'rgba32float'
+                ? 'unfilterable-float'
+                : 'float',
             viewDimension: b.array ? '2d-array' : '2d',
           };
           break;

@@ -32,6 +32,7 @@ import {
 import type { PigmentMath as PigmentModel, RGB } from '../pigment/PigmentMath';
 import { pigmentById } from '../pigment/palettes';
 import { clamp, mulberry32 } from '../util/random';
+import { DEFAULT_INK_WATER } from '../stroke/wash';
 
 export interface Substep {
   x: number;
@@ -273,9 +274,8 @@ export class BrushSimulator {
     this.lastX = x;
     this.lastY = y;
     this.dist = 0;
-    const nib = this.preset.nibAngle;
-    this.hasTheta = nib !== undefined || Number.isFinite(azimuth);
-    this.theta = nib ?? (this.hasTheta ? azimuth + Math.PI / 2 : 0);
+    this.hasTheta = Number.isFinite(azimuth);
+    this.theta = this.hasTheta ? azimuth + Math.PI / 2 : 0;
     const { u, v, count } = this.layout;
     const c = Math.cos(this.theta + this.bladeSkew);
     const s = Math.sin(this.theta + this.bladeSkew);
@@ -324,9 +324,7 @@ export class BrushSimulator {
       // the (lagged) travel direction so the flat face trails the motion.
       const dx = st.x - this.lastX;
       const dy = st.y - this.lastY;
-      if (this.preset.nibAngle !== undefined) {
-        // A broad nib is held at one angle to the page whichever way it moves.
-      } else if (Number.isFinite(st.azimuth)) {
+      if (Number.isFinite(st.azimuth)) {
         this.theta = st.azimuth + Math.PI / 2;
       } else if (dx * dx + dy * dy > 0.0025) {
         const target = Math.atan2(dy, dx) + Math.PI / 2;
@@ -632,6 +630,28 @@ export function tipTarget(sat: number): number {
 /* Initial per-bristle paint state                                      */
 /* ------------------------------------------------------------------ */
 
+/**
+ * Water fraction of hair `i` of an ink brush loaded at `water`: the hairs at the point (round) or along one
+ * edge (flat, a corner dipped in ink) are darker, the belly paler. Clean water stays clean.
+ */
+function inkWater(
+  preset: BrushPreset,
+  layout: BristleLayout,
+  i: number,
+  size: number,
+  water: number,
+): number {
+  if (water >= 1) return 1;
+  const g =
+    preset.shape === 'round'
+      ? Math.hypot(layout.u[i]!, layout.v[i]!) / Math.max(size / 2, 1e-3)
+      : layout.u[i]! / Math.max(size, 1e-3) + 0.5;
+  return clamp(water + (1 - water) * INK_TIP_SHADE * (g - 0.4), 0, 1);
+}
+
+/** How much paler the belly of an ink brush is than its point, as a share of the room left to clean water. */
+const INK_TIP_SHADE = 0.5;
+
 /** Tip film of a solid stick at the start of a stroke, fraction of the tip's capacity. */
 const SOLID_TIP = 0.5;
 
@@ -657,6 +677,8 @@ export function initialBristleState(
   const tipCap = capacity * TIP_FRACTION;
   // A stick is not dipped: it always lays its whole body.
   const amount = preset.solid ? 1 : load.amount;
+  const ink = preset.medium === 'ink';
+  const water = preset.waterOnly ? 1 : clamp(load.water ?? DEFAULT_INK_WATER, 0, 1);
   for (let i = 0; i < n; i++) {
     let pig: RGB = prim.reflectance;
     let hiding = prim.hiding;
@@ -685,7 +707,9 @@ export function initialBristleState(
     out[o + 1] = pig[1];
     out[o + 2] = pig[2];
     out[o + 3] = res;
-    out[o + 4] = preset.wetness ?? load.wetness;
+    // An ink brush carries ink let down with water (its "wet" is the water fraction), and the tip is
+    // dipped darker than the belly: one stroke shades from dark to pale across its width.
+    out[o + 4] = ink ? inkWater(preset, layout, i, size, water) : (preset.wetness ?? load.wetness);
     out[o + 5] = tipMass;
     out[o + 6] = hiding * (preset.hidingGain ?? 1);
     out[o + 7] = reservoir;

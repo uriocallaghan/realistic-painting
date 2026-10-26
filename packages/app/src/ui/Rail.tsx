@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { BrushPreset } from '@linseed/engine';
+import { DEFAULT_INK_WATER } from '@linseed/engine';
 import type { BrushState } from './Studio';
 import { Icons } from './icons';
 
@@ -95,6 +96,15 @@ function VSlider(p: {
   );
 }
 
+/** The five tones of ink, by how far it is let down with water. */
+function inkTone(water: number): string {
+  if (water < 0.15) return 'Jiao · scorched';
+  if (water < 0.35) return 'Nong · dense';
+  if (water < 0.6) return 'Zhong · middle';
+  if (water < 0.8) return 'Dan · pale';
+  return 'Qing · clear';
+}
+
 export function Rail(p: {
   brush: BrushState;
   preset: BrushPreset;
@@ -105,8 +115,11 @@ export function Rail(p: {
   const [lo, hi] = p.preset.sizeRange;
   const logLo = Math.log(lo);
   const logHi = Math.log(hi);
+  // Ink brushes carry ink let down with water: how dark is its own control.
+  const ink = p.preset.medium === 'ink' && !p.preset.waterOnly;
+  const water = p.brush.load.water ?? DEFAULT_INK_WATER;
   return (
-    <div className="rail glass" data-testid="rail">
+    <div className={ink ? 'rail glass three' : 'rail glass'} data-testid="rail">
       <VSlider
         label="Brush size"
         testId="size-slider"
@@ -141,6 +154,24 @@ export function Rail(p: {
         bubble={(v) => <>{Math.round(v * 100)} % paint</>}
       />
       <span className="value">{Math.round(p.brush.load.amount * 100)}%</span>
+      {ink && (
+        <>
+          <VSlider
+            label="Ink or water"
+            testId="ink-slider"
+            value={water}
+            toPos={(v) => 1 - v}
+            fromPos={(t) => Math.round((1 - t) * 100) / 100}
+            onChange={(v) =>
+              p.setBrush((b) => (b.load.water === v ? b : { ...b, load: { ...b.load, water: v } }))
+            }
+            valueText={inkTone(water)}
+            icon={<Icons.ink />}
+            bubble={(v) => <>{inkTone(v)}</>}
+          />
+          <span className="value">{Math.round((1 - water) * 100)}%</span>
+        </>
+      )}
     </div>
   );
 }
