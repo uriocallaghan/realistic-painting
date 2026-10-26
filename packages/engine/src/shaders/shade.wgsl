@@ -16,6 +16,12 @@
 const AO_STEPS: i32 = 7;
 const AO_RADIUS: f32 = 22.0;
 const AO_GAIN: f32 = 1.5;
+// Two scales of relief in the normal; mirrored in CpuPipeline.computeShade.
+// The body of the paint (a stroke's shoulders, the wall where a knife
+// stopped, the dome of a dab) is what reads under a studio lamp; the
+// grooves of single hairs only texture it.
+const FINE_GAIN: f32 = 0.65;
+const BODY_GAIN: f32 = 1.4;
 
 // Paint stacked on this pixel, µm: every visible layer, faded layers count less.
 fn stack_height(q: vec2i) -> f32 {
@@ -61,8 +67,13 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
   // a little Sobel suppresses pixel noise on flat films.
   let cdx = (h21 - h01) / (2.0 * pitch);
   let cdy = (h12 - h10) / (2.0 * pitch);
-  let dx = mix(sdx, cdx, 0.65);
-  let dy = mix(sdy, cdy, 0.65);
+  // Body slopes over 3 and 6 px.
+  let b3x = (total_height(p + vec2i(3, 0)) - total_height(p - vec2i(3, 0))) / (6.0 * pitch);
+  let b3y = (total_height(p + vec2i(0, 3)) - total_height(p - vec2i(0, 3))) / (6.0 * pitch);
+  let b6x = (total_height(p + vec2i(6, 0)) - total_height(p - vec2i(6, 0))) / (12.0 * pitch);
+  let b6y = (total_height(p + vec2i(0, 6)) - total_height(p - vec2i(0, 6))) / (12.0 * pitch);
+  let dx = mix(sdx, cdx, 0.65) * FINE_GAIN + (0.6 * b3x + 0.4 * b6x) * BODY_GAIN;
+  let dy = mix(sdy, cdy, 0.65) * FINE_GAIN + (0.6 * b3y + 0.4 * b6y) * BODY_GAIN;
   let n = normalize(vec3f(-dx, -dy, 1.0));
 
   // Horizon-based ambient occlusion: 8 directions, 7 steps each, out to

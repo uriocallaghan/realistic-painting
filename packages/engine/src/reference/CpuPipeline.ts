@@ -35,14 +35,18 @@ import {
   groundLinear,
 } from '../canvas/CanvasState';
 import { lightDirection } from '../render/light';
-import { IMPASTO_GAIN } from '../stroke/constants';
-import { MAX_SUBSTEPS_PER_BATCH } from '../stroke/constants';
+import { IMPASTO_GAIN, MAX_SUBSTEPS_PER_BATCH, crumbOffset } from '../stroke/constants';
 import type { CanvasSpec } from '@linseed/schema';
 import { DEFAULT_GROUND } from '@linseed/schema';
 
 const TAU = Math.PI * 2;
 /** deposit.wgsl LEVEL_UNDER_BRUSH */
 const LEVEL_UNDER_BRUSH = 0.55;
+// deposit.wgsl paste crumbs and relief-riding gate.
+const CRUMB_FILM_UM: [number, number] = [12, 80];
+const RELIEF_REF_UM = 90;
+// render.wgsl CREST_REF
+const CREST_REF = 0.35;
 const fract = (x: number) => x - Math.floor(x);
 /** WGSL round(): halves go to the even neighbour. */
 const roundEven = (x: number) => {
@@ -131,6 +135,7 @@ export class CpuPipeline {
   private readonly base: Float32Array;
   private docTime = 0;
   private capacity = 0;
+  private crumbOffset: [number, number] = [0, 0];
   private wetUntil = 0;
   // scratch
   private sPaint: Float32Array;
@@ -295,6 +300,7 @@ export class CpuPipeline {
   /* ---- a whole stroke through the batch pipeline ------------------- */
   stroke(s: StrokeSpec): void {
     this.base.set(this.height);
+    this.crumbOffset = crumbOffset(s.seed ?? 1);
     const sim = new BrushSimulator(s.preset, s.size, s.seed ?? 1);
     const first = s.samples[0]!;
     sim.begin(first.x, first.y, first.azimuth);
@@ -421,6 +427,32 @@ export class CpuPipeline {
     const H = this.height;
     const Q = this.phys;
     this.levelUnderBrush(g, count);
+    // deposit.wgsl crumb / film_relief (relief reads the snapshot levelUnderBrush took)
+    const [cox, coy] = this.crumbOffset;
+    const crumb = (px: number, py: number, film: number, fill: number) => {
+      const qx = px + 0.5 + cox,
+        qy = py + 0.5 + coy;
+      const n = 0.6 * vnoise(qx / 2.3, qy / 2.3) + 0.4 * vnoise(qx / 5.7 + 31.7, qy / 5.7 + 11.3);
+      const a =
+        preset.crumble *
+        smoothstep(CRUMB_FILM_UM[0], CRUMB_FILM_UM[1], film) *
+        (0.6 + 0.4 * (1 - fill));
+      return Math.max(0, 1 + a * (2 * smoothstep(0.3, 0.7, n) - 1));
+    };
+    const sH = this.sHeight;
+    const filmRelief = (px: number, py: number) => {
+      let sum = 0;
+      for (let d = 0; d < 8; d++) {
+        const ang = (d * TAU) / 8;
+        const qx = Math.min(this.w - 1, Math.max(0, px + roundEven(Math.cos(ang) * 3)));
+        const qy = Math.min(this.h - 1, Math.max(0, py + roundEven(Math.sin(ang) * 3)));
+        sum += sH[qy * this.w + qx]!;
+      }
+      const held = 1 - clamp01(this.sPhys[(py * this.w + px) * 4]! * 2.5);
+      return (
+        Math.min(0.5, Math.max(-0.5, (sH[py * this.w + px]! - sum / 8) / RELIEF_REF_UM)) * held
+      );
+    };
     for (let s = 0; s < count; s++) {
       const o = s * SPLAT_FLOATS;
       const x = g[o]!;
@@ -453,11 +485,15 @@ export class CpuPipeline {
             cov = Math.min(cov, 1 - Math.exp(-h / kCov));
           }
           const burial = clamp01(h / (2 * this.reliefUm + 1));
-          const surfaceTop = this.substrate[q * 4]! * (1 - burial) + 0.5 * burial;
+          const surfaceTop =
+            this.substrate[q * 4]! * (1 - burial) + (0.5 + filmRelief(px, py)) * burial;
           const thr = 1.1 - 1.3 * fill;
           const band = (0.15 + 0.08 * Math.max(r - 1, 0)) * (1 + 2 * burial);
           const gate = smoothstep(thr - band, thr + band, surfaceTop);
-          const dep = Math.min(dep0 * w * gate, Math.max(0, MAX_FILM_UM - h));
+          const dep = Math.min(
+            dep0 * w * gate * crumb(px, py, h, fill),
+            Math.max(0, MAX_FILM_UM - h),
+          );
           if (dep > 0) {
             const hOld = h;
             const wetOld = Q[q * 4]!;
@@ -811,8 +847,13 @@ export class CpuPipeline {
           h22 = H(1, 1);
         const sdx = (h20 + 2 * h21 + h22 - (h00 + 2 * h01 + h02)) / (8 * pitch);
         const sdy = (h02 + 2 * h12 + h22 - (h00 + 2 * h10 + h20)) / (8 * pitch);
-        const dx = mix(sdx, (h21 - h01) / (2 * pitch), 0.65);
-        const dy = mix(sdy, (h12 - h10) / (2 * pitch), 0.65);
+        // shade.wgsl FINE_GAIN / BODY_GAIN: hair grooves plus the body slopes over 3 and 6 px.
+        const b3x = (H(3, 0) - H(-3, 0)) / (6 * pitch);
+        const b3y = (H(0, 3) - H(0, -3)) / (6 * pitch);
+        const b6x = (H(6, 0) - H(-6, 0)) / (12 * pitch);
+        const b6y = (H(0, 6) - H(0, -6)) / (12 * pitch);
+        const dx = mix(sdx, (h21 - h01) / (2 * pitch), 0.65) * 0.65 + (0.6 * b3x + 0.4 * b6x) * 1.4;
+        const dy = mix(sdy, (h12 - h10) / (2 * pitch), 0.65) * 0.65 + (0.6 * b3y + 0.4 * b6y) * 1.4;
         const len = Math.hypot(dx, dy, 1);
         let occ = 0;
         for (let d = 0; d < 8; d++) {
@@ -910,6 +951,19 @@ export class CpuPipeline {
       const lin = ground.map((c) => c * (0.9 + 0.1 * subB) * (0.94 + 0.06 * subR));
       const hgt = this.height[q]!;
       const cov = clamp01(P[q * 4 + 3]!);
+      // render.wgsl curvature (2 px Laplacian of the visual relief)
+      const qx = q % this.w,
+        qy = Math.floor(q / this.w);
+      const hAt = (x: number, y: number) =>
+        this.height[
+          Math.min(this.h - 1, Math.max(0, y)) * this.w + Math.min(this.w - 1, Math.max(0, x))
+        ]!;
+      const lapH =
+        ((hAt(qx + 2, qy) + hAt(qx - 2, qy) + hAt(qx, qy + 2) + hAt(qx, qy - 2) - 4 * hgt) *
+          hScale) /
+        (4 * this.pxPitch);
+      const crest = smoothstep(0, CREST_REF, -lapH) * cov;
+      const hollow = smoothstep(0, CREST_REF, lapH) * cov;
       const opacity =
         1 -
         Math.exp((-hgt * Math.max(Q[q * 4 + 3]!, 0.2)) / Math.max(this.params.scatterLen, 1e-3));
@@ -955,11 +1009,13 @@ export class CpuPipeline {
           Math.min(1, Math.max(0.03, finish)) *
           mix(1, 0.6, wet) *
           (1 + 0.35 * grain) *
-          (1.3 - 0.3 * gloss);
+          (1.3 - 0.3 * gloss) *
+          (1 - 0.3 * crest) *
+          (1 + 0.4 * hollow);
         const rough = Math.min(1, Math.max(0.05, mix(0.85, roughPaint, cov)));
-        const specK = gloss * cov + (1 - cov);
+        const specK = (gloss * cov + (1 - cov)) * (1 + 0.35 * crest) * (1 - 0.45 * hollow);
         const f0 = mix(0.02, mix(0.03, 0.045, wet), cov);
-        const wrapK = 0.2 * cov;
+        const wrapK = cov * (0.2 + 0.2 * smoothstep(40, 250, hgt));
         const flatIrr = i0 * wrapNl(lz, wrapK) + i1 * wrapNl(fz, wrapK) + 0.33;
         const norm = i0 / 1.7 / Math.max(flatIrr, 1e-3);
         const spec = (lx: number, ly: number, lz: number, rgh: number) => {
@@ -1011,7 +1067,15 @@ export class CpuPipeline {
           ry = 2 * nz * ny,
           rz = 2 * nz * nz - 1;
         const fres = f0 + (1 - f0) * Math.pow(1 - Math.max(nz, 1e-3), 5);
-        const specEnv = fres * studioEnv(rx, ry, rz, rough) * i0 * mix(0.35, 1, ao) * cov * gloss;
+        const specEnv =
+          fres *
+          studioEnv(rx, ry, rz, rough) *
+          i0 *
+          mix(0.35, 1, ao) *
+          cov *
+          gloss *
+          (1 + 0.35 * crest) *
+          (1 - 0.45 * hollow);
         const c = alb.map(
           (al) =>
             (al * amb +

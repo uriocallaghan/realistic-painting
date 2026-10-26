@@ -15,6 +15,8 @@ struct FrameUniforms {
   params3: vec4f,
   // impasto height scale (visual), weave visibility, substeps in the batch, tool finish (roughness)
   params4: vec4f,
+  // per-stroke crumb offset (x, y, px), tool crumble, 0
+  params5: vec4f,
 };
 
 const PI: f32 = 3.14159265358979;

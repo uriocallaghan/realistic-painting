@@ -59,6 +59,11 @@ export interface BrushPreset {
    * a dry brush a lean, matte scumble. Uniform gloss is what makes paint look plastic.
    */
   finish: number;
+  /**
+   * How much a thick body of paint tears into small lumps under this tool, 0..1. Stiff hog hair drags the
+   * paste into crumbs; a knife presses it into planes; a soft sable lays it smooth.
+   */
+  crumble: number;
   /** Lateral wander of each hair as it drags over the canvas tooth, as a fraction of the brush size. */
   wander: number;
   /**
@@ -79,6 +84,7 @@ export interface BrushPreset {
 
 const HOG_BASE = {
   finish: 0.42,
+  crumble: 0.45,
   status: 'available' as const,
   lengthJitter: 0.03,
   stiffness: 9000,
@@ -115,6 +121,7 @@ export const HOG_FLAT: BrushPreset = {
 export const HOG_BRIGHT: BrushPreset = {
   ...HOG_BASE,
   finish: 0.45,
+  crumble: 0.5,
   id: 'hog-bright',
   name: 'Hog Bristle Bright',
   blurb: 'Short, square and very stiff. Thick impasto dabs with a clean edge.',
@@ -141,6 +148,7 @@ export const HOG_BRIGHT: BrushPreset = {
 export const FILBERT: BrushPreset = {
   ...HOG_BASE,
   finish: 0.38,
+  crumble: 0.4,
   id: 'filbert',
   name: 'Filbert',
   blurb: 'Rounded corners, softer hair. Tapered, blended edges.',
@@ -163,6 +171,7 @@ export const FILBERT: BrushPreset = {
 export const ROUND: BrushPreset = {
   ...HOG_BASE,
   finish: 0.36,
+  crumble: 0.35,
   id: 'round',
   name: 'Round',
   blurb: 'A pointed tip. Light pressure draws a line; press to open it up.',
@@ -190,6 +199,7 @@ export const ROUND: BrushPreset = {
 export const FAN: BrushPreset = {
   ...HOG_BASE,
   finish: 0.5,
+  crumble: 0.3,
   id: 'fan',
   name: 'Fan',
   blurb: 'Sparse hairs on a wide arc. Breaks paint into fine parallel marks.',
@@ -216,6 +226,7 @@ export const FAN: BrushPreset = {
 export const SABLE_FLAT: BrushPreset = {
   ...HOG_BASE,
   finish: 0.28,
+  crumble: 0.2,
   id: 'sable-flat',
   name: 'Sable Flat',
   blurb: 'Very soft, dense, fine hair. Smooth films and glazes, almost no ridges.',
@@ -246,6 +257,7 @@ export const SABLE_FLAT: BrushPreset = {
 export const PALETTE_KNIFE: BrushPreset = {
   ...HOG_BASE,
   finish: 0.12,
+  crumble: 0.08,
   id: 'palette-knife',
   name: 'Palette Knife',
   blurb: 'A steel edge. Spreads thick paint flat, scrapes wet paint away.',
@@ -276,6 +288,7 @@ export const PALETTE_KNIFE: BrushPreset = {
 export const DRY_BRUSH: BrushPreset = {
   ...HOG_BASE,
   finish: 0.6,
+  crumble: 0.7,
   id: 'dry-brush',
   name: 'Dry Brush',
   blurb: 'Stiff hair with almost no paint. Scumbles over the tops of the weave.',
@@ -304,6 +317,7 @@ export const DRY_BRUSH: BrushPreset = {
 export const RIGGER: BrushPreset = {
   ...HOG_BASE,
   finish: 0.3,
+  crumble: 0.15,
   id: 'rigger',
   name: 'Rigger',
   blurb: 'Very long, thin hair that holds a lot of paint. Lines, branches, rigging.',
@@ -334,6 +348,7 @@ export const RIGGER: BrushPreset = {
 export const BLENDER: BrushPreset = {
   ...HOG_BASE,
   finish: 0.3,
+  crumble: 0.25,
   id: 'blender',
   name: 'Blender',
   blurb: 'A clean, soft brush. Softens edges and fuses wet colours without adding paint.',
@@ -366,6 +381,7 @@ export const BLENDER: BrushPreset = {
 export const RAG: BrushPreset = {
   ...HOG_BASE,
   finish: 0.7,
+  crumble: 0.0,
   id: 'rag',
   name: 'Rag',
   blurb: 'A cotton rag. Wipes wet paint off and reveals the canvas; dry layers stay.',

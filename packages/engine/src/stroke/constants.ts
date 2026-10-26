@@ -10,3 +10,13 @@ export const IMPASTO_GAIN = 3.5;
 export const MAX_BRISTLES = 256;
 export const MAX_SUBSTEPS_PER_BATCH = 32;
 export const MAX_SPLATS = MAX_BRISTLES * MAX_SUBSTEPS_PER_BATCH;
+
+/**
+ * Where a stroke's paste crumbs sit in the deposit noise field, px. Every
+ * stroke gets its own offset, so the crumbs of a new stroke land on top of
+ * the previous ones instead of lining up with them. Small enough for f32 hashing.
+ */
+export function crumbOffset(seed: number): [number, number] {
+  const s = seed >>> 0;
+  return [(s % 1021) * 1.37, ((s >>> 10) % 1019) * 1.61];
+}

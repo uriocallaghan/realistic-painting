@@ -536,7 +536,7 @@ export class Engine {
     this.sim = new BrushSimulator(preset, size, seed);
     this.sim.begin(first.x, first.y, first.azimuth);
     this.activePreset = preset;
-    this.pipeline.beginStroke(preset, size, this.bristleState(preset, size, start.load));
+    this.pipeline.beginStroke(preset, size, this.bristleState(preset, size, start.load), seed);
     // Thick hairs need fewer substeps: keep the per-hair overlap, not the px step.
     this.scheduler.opts.spacing = this.pipeline.params.spacing * hairScale(preset, size);
     this.scheduler.reset();

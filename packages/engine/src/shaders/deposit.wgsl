@@ -27,6 +27,41 @@ const MAX_FILM_UM: f32 = 3000.0;
 // (CpuPipeline LEVEL_UNDER_BRUSH).
 const LEVEL_UNDER_BRUSH: f32 = 0.55;
 
+// Paste crumbs (CpuPipeline CRUMB_FILM_UM): the film over which a body of
+// paint goes from smooth to lumpy.
+const CRUMB_FILM_LO: f32 = 12.0;
+const CRUMB_FILM_HI: f32 = 80.0;
+// Relief of the film under the hairs that spans the whole dry-brush gate, µm (CpuPipeline RELIEF_REF_UM).
+const RELIEF_REF_UM: f32 = 90.0;
+
+// Oil paste is not a liquid sheet: a thick body tears into small lumps as the
+// hairs drag it (2–6 px, about 0.3–1 mm), and a brush running dry breaks up
+// more. Each stroke has its own offset in the noise field, so its lumps land
+// on top of the previous stroke's instead of lining up with them. Mean ≈ 1:
+// it moves paint around, it does not add any.
+fn crumb(pc: vec2f, film: f32, fill: f32) -> f32 {
+  let q = pc + U.params5.xy;
+  let n = 0.6 * vnoise(q / 2.3) + 0.4 * vnoise(q / 5.7 + vec2f(31.7, 11.3));
+  let a = U.params5.z * smoothstep(CRUMB_FILM_LO, CRUMB_FILM_HI, film) * (0.6 + 0.4 * (1.0 - fill));
+  return max(0.0, 1.0 + a * (2.0 * smoothstep(0.3, 0.7, n) - 1.0));
+}
+
+// Height of the film under a pixel against its surroundings (3 px ring of the
+// snapshot), normalised to ±0.5: the hairs ride on the crests of the paint they
+// cross and skip its hollows. Only set paint holds its crests up; fresh paste
+// (this stroke's own front among it) is ploughed through instead.
+fn film_relief(lp: vec2i) -> f32 {
+  let h0 = textureLoad(heightR, lp, 0).r;
+  var sum = 0.0;
+  for (var d = 0; d < 8; d = d + 1) {
+    let ang = f32(d) * (TAU / 8.0);
+    let q = clamp(lp + vec2i(round(vec2f(cos(ang), sin(ang)) * 3.0)), vec2i(0), U.rect.zw - 1);
+    sum = sum + textureLoad(heightR, q, 0).r;
+  }
+  let held = 1.0 - plastic(textureLoad(physR, lp, 0).x);
+  return clamp((h0 - sum / 8.0) / RELIEF_REF_UM, -0.5, 0.5) * held;
+}
+
 // How freely a film flows under the brush: fresh oil is a paste that the hairs
 // plough through; drying paint holds its shape.
 fn plastic(wet: f32) -> f32 {
@@ -89,6 +124,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     if (dot(d, d) < g0.z * g0.z) { fmax = max(fmax, min(g0.w, 1.5)); }
   }
   if (fmax <= 0.0) { return; }
+  let relief = film_relief(lp);
   h = level_under_brush(lp, h, phys.x, fmax);
 
   for (var k = start; k < start + count; k = k + 1u) {
@@ -113,11 +149,12 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     }
 
     // Deposit. A nearly empty tip only touches the high points of the
-    // surface (dry brushing): the weave tops on bare or thin paint, a flat
-    // ~0.5 reference where thick paint has buried the weave.
+    // surface (dry brushing): the weave tops on bare or thin paint, the crests
+    // of the paint itself where thick paint has buried the weave — broken
+    // colour sitting on the ridges of the layer below.
     let fill = o1.w;
     let burial = clamp(h / (2.0 * U.params3.z + 1.0), 0.0, 1.0);
-    let surfaceTop = sub.r * (1.0 - burial) + 0.5 * burial;
+    let surfaceTop = sub.r * (1.0 - burial) + (0.5 + relief) * burial;
     let thr = 1.1 - 1.3 * fill;
     // A wide contact (a knife edge) straddles weave tops and valleys, so its
     // gate is softer than a hair point's. Over a buried, flat film the gate
@@ -127,7 +164,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     let band = (0.15 + 0.08 * max(r - 1.0, 0.0)) * (1.0 + 2.0 * burial);
     let gate = smoothstep(thr - band, thr + band, surfaceTop);
     // The film never grows past the physical ceiling; the excess stays on the brush.
-    let dep = min(o0.w * w * gate, max(0.0, MAX_FILM_UM - h));
+    let dep = min(o0.w * w * gate * crumb(pc, h, fill), max(0.0, MAX_FILM_UM - h));
     if (dep > 0.0) {
       let hOld = h;
       let wetOld = phys.x;

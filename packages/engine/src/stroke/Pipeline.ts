@@ -25,7 +25,13 @@ import { brushCapacity, type BrushPreset } from '../brush/presets';
 import { SPLAT_FLOATS, contactOverlap, splatBristle } from '../brush/BristleModel';
 import type { SimParams } from './SimParams';
 
-import { IMPASTO_GAIN, MAX_BRISTLES, MAX_SPLATS, MAX_SUBSTEPS_PER_BATCH } from './constants';
+import {
+  IMPASTO_GAIN,
+  MAX_BRISTLES,
+  MAX_SPLATS,
+  MAX_SUBSTEPS_PER_BATCH,
+  crumbOffset,
+} from './constants';
 export { MAX_BRISTLES, MAX_SPLATS, MAX_SUBSTEPS_PER_BATCH };
 const CELL_SIZE = 16;
 const MAX_CELLS = (1024 / CELL_SIZE) * (1024 / CELL_SIZE);
@@ -67,9 +73,9 @@ export class Pipeline {
   private readonly mergeUniform: GpuBuffer;
 
   private readonly uniform: GpuBuffer;
-  private readonly uniformData = new ArrayBuffer(112);
+  private readonly uniformData = new ArrayBuffer(128);
   private readonly uI32 = new Int32Array(this.uniformData, 0, 8);
-  private readonly uF32 = new Float32Array(this.uniformData, 32, 20);
+  private readonly uF32 = new Float32Array(this.uniformData, 32, 24);
   private readonly substrateUniform: GpuBuffer;
   /** Scanned ground height map (setScan) and the mid-grey 1×1 used without one. */
   private readonly scanFallback: GpuTexture;
@@ -107,6 +113,8 @@ export class Pipeline {
 
   private brush: BrushPreset | null = null;
   private brushSize = 0;
+  /** Where this stroke's paste crumbs sit in the noise field (deposit.wgsl crumb). */
+  private crumbOffset: [number, number] = [0, 0];
   private dryClock = 0;
   /** Document time (s) until which some paint may still be wet; drying is skipped after it. */
   /** document time (s) until which each layer slot may still hold wet paint */
@@ -121,7 +129,7 @@ export class Pipeline {
     const b = backend;
     this.uniform = b.createBuffer({
       label: 'frame-uniforms',
-      size: 112,
+      size: 128,
       usage: { uniform: true, copyDst: true },
     });
     this.mergeUniform = b.createBuffer({
@@ -435,6 +443,10 @@ export class Pipeline {
       this.look.weave,
       substeps,
       brush?.finish ?? 0.4,
+      this.crumbOffset[0],
+      this.crumbOffset[1],
+      brush?.crumble ?? 0,
+      0,
     ]);
     this.backend.writeBuffer(this.uniform, 0, new Uint8Array(this.uniformData));
   }
@@ -500,9 +512,10 @@ export class Pipeline {
   }
 
   /** Upload the per-bristle pigment/load state at the start of a stroke. */
-  beginStroke(brush: BrushPreset, size: number, bristleState: Float32Array): void {
+  beginStroke(brush: BrushPreset, size: number, bristleState: Float32Array, seed = 1): void {
     this.brush = brush;
     this.brushSize = size;
+    this.crumbOffset = crumbOffset(seed);
     this.backend.writeBuffer(this.bstate, 0, bristleState);
     // The film the stroke finds: hairs ride on it and scrape it (bristle_load.wgsl).
     const rec = this.backend.beginCommands('stroke-base');
