@@ -418,7 +418,7 @@
 }
 
 /* Phones: a bottom sheet; the handle sits above the dock. */
-@media (max-width: 640px) {
+@media (max-width: 720px) {
   .side-handle {
     top: auto;
     transform: none;
@@ -434,11 +434,28 @@
     bottom: 0;
     width: auto;
     max-height: 72vh;
+    max-height: 72dvh;
     border-radius: 30px 30px 0 0;
     padding-bottom: var(--sab);
     animation-name: rise;
   }
   .ground-grid {
     grid-template-columns: repeat(6, 1fr);
+  }
+  .side-panel {
+    touch-action: none;
+  }
+  .side-panel .tab-body {
+    touch-action: pan-y;
+  }
+  .side-panel::before {
+    content: '';
+    align-self: center;
+    flex: none;
+    width: 38px;
+    height: 5px;
+    margin-top: 8px;
+    border-radius: 3px;
+    background: var(--fill-3);
   }
 }

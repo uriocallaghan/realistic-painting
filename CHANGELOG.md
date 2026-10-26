@@ -6,6 +6,15 @@ All notable changes to Linseed are documented here. The format follows [Keep a C
 
 ### Added
 
+- **Touch and phone pass.** Gestures rebuilt around how a hand actually lands:
+  - A finger stroke waits a few milliseconds (unless it moves) to see whether a second finger joins, so landing two fingers never leaves a stray dab, and two-finger tap undoes the stroke you meant, not that dab. A tap with a panel open only dismisses it.
+  - Pinch / pan / rotate eases in after the tap dead zone (no jump), a pinch no longer tilts an upright canvas (rotation sticks to quarter turns), a flick glides with inertia, and the canvas is eased back if it is pushed out of reach.
+  - The pencil wins over fingers: touches while it is down are palms, and a finger or palm can no longer cut its stroke short. Wide contacts, stray touches and touches lost to an app switch are ignored or cleared.
+  - **Zoom pill** under the top bar (zoom %, rotation) when the view is not fitted; tap to glide back to Fit. Two-/three-finger taps show "Undo" / "Redo".
+  - **Bottom sheets** drag down to dismiss; holding a slider, the lamp or a colour pad makes the sheet see-through so the painting can be judged underneath.
+  - First-run **gesture cheat sheet** on touch devices, reopened from Menu → Gestures.
+  - Phone layout: full-size dock with 44 px colour targets, taller sliders, dynamic-viewport sheet heights, 16 px inputs (no iOS focus zoom), landscape sliders that fit between the bars.
+
 - **Scanned canvas textures**: raw linen, fine linen, heavy canvas, burlap and oil paper, sampled from real photogrammetry height maps (CC0, Poly Haven and ambientCG) baked into tileable relief maps by `packages/tools/make-canvas-textures.mjs`. The substrate pass samples them (bilinear, wrapping, offset per painting) under the same gesso fill, absorbency and imperfections as the generated grounds; the picker shows a lit crop of each, tinted with the primer colour. The maps (~1 MB each) are fetched when a painting uses one and cached by the service worker, not precached. The CPU twin samples the same maps.
 
 ### Changed

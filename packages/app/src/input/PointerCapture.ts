@@ -2,15 +2,28 @@
  * Pointer capture for the painting surface.
  *
  * - Pen (Apple Pencil) always paints: pressure, tilt, azimuth, coalesced events.
+ *   While it is down, touches are palms and are ignored.
  * - Mouse paints.
  * - A single finger paints or navigates depending on `fingerPaints`; once a
  *   pen has been seen on this device fingers default to navigation.
- * - Two fingers always pan / zoom / rotate the canvas.
+ * - Two fingers always pan / zoom / rotate the canvas; a two-finger tap is
+ *   undo, a three-finger tap redo.
  * Browser gestures, scrolling and selection are suppressed on the surface.
+ *
+ * Finger strokes start after a short intent window so a second finger landing
+ * a moment later turns into a gesture instead of leaving a stray dab behind.
  */
 import type { StrokeSample } from '@linseed/schema';
 import { screenToCanvas, type ViewTransform } from '@linseed/engine';
-import { composeGesture, rotateAbout, zoomAbout } from './gestureMath';
+import {
+  clampToCanvas,
+  composeGesture,
+  lerpView,
+  rotateAbout,
+  snapRotation,
+  zoomAbout,
+  type ViewBounds,
+} from './gestureMath';
 
 export interface PointerCaptureCallbacks {
   getView(): ViewTransform;
@@ -26,6 +39,12 @@ export interface PointerCaptureCallbacks {
   onThreeFingerTap?(): void;
   /** Hover position in device pixels for the brush cursor; `visible` false when the pointer leaves. */
   onHover?(x: number, y: number, visible: boolean): void;
+  /** Canvas and surface size, so the canvas cannot be flung out of reach. */
+  getBounds?(): ViewBounds;
+  /** A panel is open: a finger tap should only dismiss it, not leave a dab. */
+  isOverlayOpen?(): boolean;
+  /** A navigation gesture (pan / zoom / rotate) started or ended. */
+  onNavigate?(active: boolean): void;
 }
 
 interface Touch {
@@ -33,7 +52,46 @@ interface Touch {
   y: number;
 }
 
+interface Motion {
+  t: number;
+  x: number;
+  y: number;
+  /** distance between the fingers (0 for a one-finger drag) */
+  d: number;
+}
+
+interface Gesture {
+  ids: [number, number];
+  p1: Touch;
+  p2: Touch;
+  view: ViewTransform;
+  /** when the second finger landed */
+  t: number;
+  moved: boolean;
+  /** still easing out of the tap dead zone (false once re-anchored on new fingers) */
+  soft: boolean;
+  maxTouches: number;
+}
+
 type PointerEventWithAngles = PointerEvent & { azimuthAngle?: number; altitudeAngle?: number };
+
+/** A finger stroke waits this long (unless it moves) to see whether a second finger joins. */
+export const INTENT_MS = 90;
+/** … and longer while a panel is open, so a tap that dismisses it never paints. */
+const INTENT_OVERLAY_MS = 320;
+/** CSS px a finger may travel before it is clearly drawing / dragging. */
+const SLOP = 5;
+/** CSS px the two fingers may travel and still count as a tap. */
+const TAP_SLOP = 8;
+const TAP_MS = 300;
+/** CSS px over which a two-finger gesture eases in after leaving the tap dead zone. */
+const RAMP = 12;
+/** Inertia: time constant (ms) and the speed (device px / ms) below which it stops. */
+const FLING_TAU = 280;
+const FLING_MIN = 0.04;
+const FLING_MAX = 5;
+
+const easeOut = (k: number) => 1 - Math.pow(1 - k, 3);
 
 export class PointerCapture {
   fingerPaints = true;
@@ -46,17 +104,20 @@ export class PointerCapture {
   private painting: number | null = null;
   private paintingType = '';
   private strokeStart = 0;
-  private touches = new Map<number, Touch>();
-  private gesture: {
-    p1: Touch;
-    p2: Touch;
-    view: ViewTransform;
-    t: number;
-    moved: boolean;
-    maxTouches: number;
+  private pending: {
+    id: number;
+    x: number;
+    y: number;
+    samples: StrokeSample[];
+    timer: number;
   } | null = null;
-  private panDrag: { x: number; y: number; view: ViewTransform } | null = null;
+  private touches = new Map<number, Touch>();
+  private gesture: Gesture | null = null;
+  private panDrag: { x: number; y: number; view: ViewTransform; moved: boolean } | null = null;
   private tapStart: { x: number; y: number; t: number } | null = null;
+  private motion: Motion[] = [];
+  private navigating = false;
+  private anim = 0;
   private readonly ac = new AbortController();
 
   constructor(
@@ -78,10 +139,96 @@ export class PointerCapture {
     el.addEventListener('gesturechange', this.onGestureChange, o);
     el.addEventListener('gestureend', () => (this.pinch = null), o);
     el.addEventListener('dblclick', stop, o);
+    // A touch that never reports its end (app switch, system gesture) must not
+    // leave the surface thinking a finger is still down.
+    window.addEventListener('blur', this.reset, { signal: this.ac.signal });
+    document.addEventListener('visibilitychange', this.reset, { signal: this.ac.signal });
   }
 
   destroy(): void {
     this.ac.abort();
+    this.stopAnim();
+    this.clearPending();
+  }
+
+  /** Glide to a view (fit, reset…); a new touch cancels it. */
+  animateTo(target: ViewTransform, ms = 280): void {
+    this.stopAnim();
+    const from = { ...this.cb.getView() };
+    const t0 = performance.now();
+    const step = (now: number) => {
+      const k = Math.min(1, (now - t0) / ms);
+      this.cb.setView(k >= 1 ? target : lerpView(from, target, easeOut(k)));
+      this.anim = k < 1 ? requestAnimationFrame(step) : 0;
+    };
+    this.anim = requestAnimationFrame(step);
+  }
+
+  private stopAnim(): void {
+    if (this.anim) cancelAnimationFrame(this.anim);
+    this.anim = 0;
+  }
+
+  private clamp(v: ViewTransform): ViewTransform {
+    const b = this.cb.getBounds?.();
+    return b ? clampToCanvas(v, b) : v;
+  }
+
+  /** After a navigation gesture: ease the canvas back within reach if it was pushed out. */
+  private settle(): void {
+    const v = this.cb.getView();
+    const c = this.clamp(v);
+    if (c !== v) this.animateTo(c, 220);
+  }
+
+  private setNavigating(on: boolean): void {
+    if (this.navigating === on) return;
+    this.navigating = on;
+    this.cb.onNavigate?.(on);
+  }
+
+  private record(t: number, x: number, y: number, d = 0): void {
+    this.motion.push({ t, x, y, d });
+    while (this.motion.length > 2 && t - this.motion[0]!.t > 100) this.motion.shift();
+  }
+
+  /** Release velocity in device px / ms over the last ~80 ms, or null when the hand had stopped. */
+  private releaseVelocity(
+    now: number,
+    maxScaleChange = Infinity,
+  ): { vx: number; vy: number } | null {
+    const m = this.motion;
+    const last = m[m.length - 1];
+    const first = m[0];
+    if (!last || !first || m.length < 2 || now - last.t > 60) return null;
+    const dt = last.t - first.t;
+    if (dt < 8) return null;
+    if (first.d > 0 && Math.abs(last.d / first.d - 1) > maxScaleChange) return null;
+    return { vx: (last.x - first.x) / dt, vy: (last.y - first.y) / dt };
+  }
+
+  private fling(vx: number, vy: number): void {
+    const speed = Math.hypot(vx, vy);
+    if (speed < 0.25) return this.settle();
+    const k = Math.min(1, FLING_MAX / speed);
+    vx *= k;
+    vy *= k;
+    this.stopAnim();
+    let last = performance.now();
+    const step = (now: number) => {
+      const dt = Math.min(48, now - last);
+      last = now;
+      const decay = Math.exp(-dt / FLING_TAU);
+      vx *= decay;
+      vy *= decay;
+      const v = this.cb.getView();
+      const moved = { ...v, tx: v.tx + vx * dt, ty: v.ty + vy * dt };
+      const clamped = this.clamp(moved);
+      if (clamped !== moved) vx = vy = 0;
+      this.cb.setView(clamped);
+      this.anim = Math.hypot(vx, vy) > FLING_MIN ? requestAnimationFrame(step) : 0;
+    };
+    this.anim = requestAnimationFrame(step);
   }
 
   private screen(e: PointerEvent): [number, number] {
@@ -135,37 +282,65 @@ export class PointerCapture {
     return this.fingerPaints && this.touches.size === 1;
   }
 
+  /** Everything the fingers were doing stops: a pencil has landed, or the app lost focus. */
+  private dropFingers(): void {
+    this.clearPending();
+    if (this.painting !== null && this.paintingType === 'touch') this.finish();
+    if (this.gesture?.moved || this.panDrag?.moved) this.settle();
+    this.gesture = null;
+    this.panDrag = null;
+    this.tapStart = null;
+    this.motion = [];
+    this.setNavigating(false);
+  }
+
+  private reset = (): void => {
+    if (document.visibilityState === 'visible' && document.hasFocus?.() !== false) return;
+    this.touches.clear();
+    this.dropFingers();
+    if (this.painting !== null) this.finish();
+  };
+
+  private clearPending(): void {
+    if (!this.pending) return;
+    window.clearTimeout(this.pending.timer);
+    this.pending = null;
+  }
+
+  private commitPending(): void {
+    const p = this.pending;
+    if (!p) return;
+    window.clearTimeout(p.timer);
+    this.pending = null;
+    this.painting = p.id;
+    this.paintingType = 'touch';
+    this.cb.onHover?.(p.x, p.y, false);
+    this.cb.onStrokeBegin(p.samples[0]!);
+    if (p.samples.length > 1) this.cb.onStrokeExtend(p.samples.slice(1));
+  }
+
   private onDown = (e: PointerEvent): void => {
     e.preventDefault();
+    this.stopAnim();
+    const [sx, sy] = this.screen(e);
     if (e.pointerType === 'pen') {
       this.cb.onPenSeen?.();
-      // Palm rejection: a pencil always wins over a finger stroke in progress.
-      if (this.painting !== null && this.painting !== e.pointerId && this.paintingType === 'touch')
-        this.finish();
+      // A pencil always wins over fingers: whatever they were doing is a palm.
+      this.dropFingers();
+      this.touches.clear();
     }
-    const [sx, sy] = this.screen(e);
     if (e.pointerType === 'touch') {
       // Resting palms are wide; ignore them entirely.
       if (Math.max(e.width || 0, e.height || 0) > this.palmWidth) return;
+      // While the pencil is on the glass, fingers are the hand holding it.
+      if (this.painting !== null && this.paintingType === 'pen') return;
       this.touches.set(e.pointerId, { x: sx, y: sy });
-      if (this.touches.size === 2) {
-        // Second finger: cancel any finger stroke and start a gesture.
-        if (this.painting !== null && this.painting !== -1) this.finish();
-        const [a, b] = [...this.touches.values()];
-        this.gesture = {
-          p1: a!,
-          p2: b!,
-          view: { ...this.cb.getView() },
-          t: e.timeStamp,
-          moved: false,
-          maxTouches: 2,
-        };
-        this.tapStart = null;
-        return;
-      }
-      if (this.touches.size > 2) {
-        if (this.gesture)
+      if (this.touches.size >= 2) {
+        if (this.gesture) {
           this.gesture.maxTouches = Math.max(this.gesture.maxTouches, this.touches.size);
+        } else {
+          this.beginGesture(e.timeStamp);
+        }
         return;
       }
     }
@@ -176,37 +351,118 @@ export class PointerCapture {
       // Synthetic or already-released pointers cannot be captured; painting still works.
     }
     if (this.shouldPaint(e)) {
+      this.strokeStart = e.timeStamp;
+      if (e.pointerType === 'touch') {
+        const wait = this.cb.isOverlayOpen?.() ? INTENT_OVERLAY_MS : INTENT_MS;
+        this.pending = {
+          id: e.pointerId,
+          x: sx,
+          y: sy,
+          samples: [this.sample(e, this.strokeStart)],
+          timer: window.setTimeout(() => this.commitPending(), wait),
+        };
+        return;
+      }
       this.painting = e.pointerId;
       this.paintingType = e.pointerType;
-      this.strokeStart = e.timeStamp;
-      this.cb.onHover?.(sx, sy, e.pointerType !== 'touch');
+      this.cb.onHover?.(sx, sy, true);
       this.cb.onStrokeBegin(this.sample(e, this.strokeStart));
       return;
     }
     // Navigation drag with a finger (or middle / alt mouse).
-    this.panDrag = { x: sx, y: sy, view: { ...this.cb.getView() } };
+    this.panDrag = { x: sx, y: sy, view: { ...this.cb.getView() }, moved: false };
     this.tapStart = { x: sx, y: sy, t: e.timeStamp };
+    this.motion = [];
+    this.record(e.timeStamp, sx, sy);
   };
+
+  /** The second finger landed: whatever one finger was about to do becomes a gesture. */
+  private beginGesture(t: number): void {
+    this.clearPending();
+    if (this.painting !== null && this.paintingType === 'touch') this.finish();
+    this.panDrag = null;
+    this.tapStart = null;
+    this.motion = [];
+    const ids = [...this.touches.keys()].slice(0, 2) as [number, number];
+    this.gesture = {
+      ids,
+      p1: { ...this.touches.get(ids[0])! },
+      p2: { ...this.touches.get(ids[1])! },
+      view: { ...this.cb.getView() },
+      t,
+      moved: false,
+      soft: true,
+      maxTouches: this.touches.size,
+    };
+  }
+
+  /** Re-anchor the gesture on the first two remaining fingers (one of the pair lifted). */
+  private rebaseGesture(): void {
+    const g = this.gesture;
+    if (!g) return;
+    const ids = [...this.touches.keys()].slice(0, 2) as [number, number];
+    g.ids = ids;
+    g.p1 = { ...this.touches.get(ids[0])! };
+    g.p2 = { ...this.touches.get(ids[1])! };
+    g.view = { ...this.cb.getView() };
+    g.soft = false;
+    this.motion = [];
+  }
+
+  private gesturePoints(g: Gesture): [Touch, Touch] {
+    const a = this.touches.get(g.ids[0]);
+    const b = this.touches.get(g.ids[1]);
+    if (a && b) return [a, b];
+    const [x, y] = [...this.touches.values()];
+    return [x!, y!];
+  }
 
   private onMove = (e: PointerEvent): void => {
     e.preventDefault();
     const [sx, sy] = this.screen(e);
-    if (e.pointerType === 'touch' && this.touches.has(e.pointerId))
+    if (e.pointerType === 'touch') {
+      // Palms and touches that began elsewhere are not ours.
+      if (!this.touches.has(e.pointerId)) return;
       this.touches.set(e.pointerId, { x: sx, y: sy });
+    }
 
-    if (this.gesture && this.touches.size >= 2) {
-      const [a, b] = [...this.touches.values()];
-      if (!this.gesture.moved) {
-        const g = this.gesture;
-        const moved =
-          Math.hypot(a!.x - g.p1.x, a!.y - g.p1.y) > 8 * this.dpr ||
-          Math.hypot(b!.x - g.p2.x, b!.y - g.p2.y) > 8 * this.dpr;
-        if (moved) g.moved = true;
+    const g = this.gesture;
+    if (g && this.touches.size >= 2) {
+      const [a, b] = this.gesturePoints(g);
+      const away = Math.max(
+        Math.hypot(a.x - g.p1.x, a.y - g.p1.y),
+        Math.hypot(b.x - g.p2.x, b.y - g.p2.y),
+      );
+      const past = away / this.dpr - TAP_SLOP;
+      if (!g.moved) {
+        if (past <= 0) return;
+        g.moved = true;
+        this.setNavigating(true);
       }
-      if (this.gesture.moved) this.applyGesture(a!, b!);
+      const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+      this.record(e.timeStamp, mid.x, mid.y, Math.hypot(b.x - a.x, b.y - a.y));
+      let next = composeGesture(g.view, g.p1, g.p2, a, b);
+      // Ease in over the next few px, so leaving the tap dead zone does not jump.
+      if (g.soft && past < RAMP) {
+        const k = Math.max(0, past) / RAMP;
+        next = lerpView(g.view, next, k * k * (3 - 2 * k));
+      }
+      this.cb.setView(snapRotation(next, mid.x, mid.y));
       return;
     }
+
     if (e.pointerType !== 'touch' && this.painting === null) this.cb.onHover?.(sx, sy, true);
+
+    const p = this.pending;
+    if (p && p.id === e.pointerId) {
+      const events: PointerEvent[] =
+        typeof e.getCoalescedEvents === 'function' ? e.getCoalescedEvents() : [];
+      for (const ev of events.length ? events : [e])
+        p.samples.push(this.sample(ev, this.strokeStart));
+      if (Math.hypot(sx - p.x, sy - p.y) > SLOP * this.dpr) this.commitPending();
+      return;
+    }
+
     if (this.painting === e.pointerId) {
       const events: PointerEvent[] =
         typeof e.getCoalescedEvents === 'function' ? e.getCoalescedEvents() : [];
@@ -215,38 +471,84 @@ export class PointerCapture {
       if (e.pointerType !== 'touch') this.cb.onHover?.(sx, sy, true);
       return;
     }
-    if (this.panDrag && (e.buttons || e.pointerType === 'touch')) {
-      const v = this.panDrag.view;
-      this.cb.setView({ ...v, tx: v.tx + (sx - this.panDrag.x), ty: v.ty + (sy - this.panDrag.y) });
+
+    const d = this.panDrag;
+    if (d && (e.buttons || e.pointerType === 'touch')) {
+      if (!d.moved && Math.hypot(sx - d.x, sy - d.y) > SLOP * this.dpr) {
+        d.moved = true;
+        this.setNavigating(true);
+      }
+      this.cb.setView({ ...d.view, tx: d.view.tx + (sx - d.x), ty: d.view.ty + (sy - d.y) });
+      this.record(e.timeStamp, sx, sy);
     }
   };
 
   private onUp = (e: PointerEvent): void => {
     e.preventDefault();
+    const cancelled = e.type === 'pointercancel';
     if (e.pointerType === 'touch') {
-      this.touches.delete(e.pointerId);
-      if (this.gesture && this.touches.size < 2) {
-        const g = this.gesture;
+      if (!this.touches.delete(e.pointerId)) return;
+      const g = this.gesture;
+      if (g) {
+        if (this.touches.size >= 2) {
+          this.rebaseGesture();
+          return;
+        }
         this.gesture = null;
         this.panDrag = null;
-        if (!g.moved && e.timeStamp - g.t < 300) {
+        if (g.moved) {
+          this.setNavigating(false);
+          const v = cancelled ? null : this.releaseVelocity(e.timeStamp, 0.03);
+          if (v) this.fling(v.vx, v.vy);
+          else this.settle();
+        } else if (!cancelled && e.timeStamp - g.t < TAP_MS) {
           if (g.maxTouches >= 3) this.cb.onThreeFingerTap?.();
           else this.cb.onTwoFingerTap?.();
         }
+        this.motion = [];
         return;
       }
     }
+
+    const p = this.pending;
+    if (p && p.id === e.pointerId) {
+      if (cancelled) {
+        this.clearPending();
+        return;
+      }
+      const [sx, sy] = this.screen(e);
+      if (this.cb.isOverlayOpen?.() && Math.hypot(sx - p.x, sy - p.y) <= SLOP * this.dpr) {
+        // A tap outside an open panel closes it; it is not a brush mark.
+        this.clearPending();
+        this.cb.onTap?.(sx, sy);
+        return;
+      }
+      this.commitPending();
+      this.finish();
+      return;
+    }
+
     if (this.painting === e.pointerId) {
       this.finish();
       return;
     }
-    if (this.panDrag && this.tapStart) {
+
+    const d = this.panDrag;
+    if (d && this.tapStart) {
       const [sx, sy] = this.screen(e);
-      const d = Math.hypot(sx - this.tapStart.x, sy - this.tapStart.y);
-      if (d < 6 * this.dpr && e.timeStamp - this.tapStart.t < 300) this.cb.onTap?.(sx, sy);
+      const dist = Math.hypot(sx - this.tapStart.x, sy - this.tapStart.y);
+      if (!cancelled && dist < 6 * this.dpr && e.timeStamp - this.tapStart.t < TAP_MS) {
+        this.cb.onTap?.(sx, sy);
+      } else if (d.moved) {
+        this.setNavigating(false);
+        const v = cancelled || e.pointerType === 'mouse' ? null : this.releaseVelocity(e.timeStamp);
+        if (v) this.fling(v.vx, v.vy);
+        else this.settle();
+      }
     }
     this.panDrag = null;
     this.tapStart = null;
+    this.motion = [];
   };
 
   private onLeave = (e: PointerEvent): void => {
@@ -259,11 +561,6 @@ export class PointerCapture {
     this.cb.onStrokeEnd();
   }
 
-  private applyGesture(a: Touch, b: Touch): void {
-    const g = this.gesture!;
-    this.cb.setView(composeGesture(g.view, g.p1, g.p2, a, b));
-  }
-
   /**
    * Trackpad: two-finger scroll pans, pinch zooms (browsers report a pinch as
    * a wheel event with ctrlKey). A notched mouse wheel still zooms; ⌘/ctrl
@@ -271,27 +568,30 @@ export class PointerCapture {
    */
   private onWheel = (e: WheelEvent): void => {
     e.preventDefault();
+    this.stopAnim();
     const r = this.el.getBoundingClientRect();
     const sx = (e.clientX - r.left) * this.dpr;
     const sy = (e.clientY - r.top) * this.dpr;
     const v = this.cb.getView();
     if (e.shiftKey) {
-      this.cb.setView(rotateAbout(v, sx, sy, (e.deltaY || e.deltaX) * 0.002));
+      this.cb.setView(this.clamp(rotateAbout(v, sx, sy, (e.deltaY || e.deltaX) * 0.002)));
       return;
     }
     const notched = isMouseWheel(e);
     if (e.ctrlKey || e.metaKey || notched) {
       // Pinch deltas are small and continuous; wheel notches are ~100 px each.
       const k = notched ? 0.0015 : 0.01;
-      this.cb.setView(zoomAbout(v, sx, sy, Math.exp(-e.deltaY * k)));
+      this.cb.setView(this.clamp(zoomAbout(v, sx, sy, Math.exp(-e.deltaY * k))));
       return;
     }
     const line = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? r.height : 1;
-    this.cb.setView({
-      ...v,
-      tx: v.tx - e.deltaX * line * this.dpr,
-      ty: v.ty - e.deltaY * line * this.dpr,
-    });
+    this.cb.setView(
+      this.clamp({
+        ...v,
+        tx: v.tx - e.deltaX * line * this.dpr,
+        ty: v.ty - e.deltaY * line * this.dpr,
+      }),
+    );
   };
 
   /** Safari / Chromium only: pinch on a Mac trackpad when no fingers are on the canvas. */
@@ -310,11 +610,13 @@ export class PointerCapture {
     const factor = g.scale / this.pinch.scale;
     this.pinch.scale = g.scale;
     this.cb.setView(
-      zoomAbout(
-        this.cb.getView(),
-        (this.pinch.x - r.left) * this.dpr,
-        (this.pinch.y - r.top) * this.dpr,
-        factor,
+      this.clamp(
+        zoomAbout(
+          this.cb.getView(),
+          (this.pinch.x - r.left) * this.dpr,
+          (this.pinch.y - r.top) * this.dpr,
+          factor,
+        ),
       ),
     );
   };

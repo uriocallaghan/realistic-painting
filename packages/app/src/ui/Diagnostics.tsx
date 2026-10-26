@@ -68,7 +68,7 @@ export function Diagnostics({
             {copied ? 'Copied' : 'Copy'}
           </button>
           {onClose && (
-            <button className="btn label" onClick={onClose}>
+            <button className="btn label" onClick={onClose} aria-label="Close">
               Close
             </button>
           )}

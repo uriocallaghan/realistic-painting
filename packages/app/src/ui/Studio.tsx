@@ -24,6 +24,9 @@ import { BrushCursor } from './BrushCursor';
 import { Diagnostics } from './Diagnostics';
 import { ColourPicker } from './ColourPicker';
 import { SidePanel } from './SidePanel';
+import { GestureHint } from './GestureHint';
+import { ZoomBadge } from './ZoomBadge';
+import { useSheetGestures } from './useSheetGestures';
 import type { CanvasFormat } from './CanvasSettings';
 import { paintStroke, playScene, sceneById } from '../lab/scenes';
 
@@ -42,6 +45,9 @@ const DRY_SECONDS = 86400;
 const PENCIL_KEY = 'linseed.pencilSeen';
 const FINGER_KEY = 'linseed.fingerPaints';
 const DPR_CAP = 2;
+const HINT_KEY = 'linseed.gestureHint.v1';
+/** Panels are bottom sheets (and the layers drawer a sheet) at phone widths. */
+const isPhone = () => matchMedia('(max-width: 720px)').matches;
 
 function loadBrush(): BrushState {
   try {
@@ -128,6 +134,19 @@ export function Studio({
     readFlag(FINGER_KEY, !readFlag(PENCIL_KEY, false)),
   );
   const captureRef = useRef<PointerCapture | null>(null);
+  const chromeRef = useRef<HTMLDivElement>(null);
+  useSheetGestures(chromeRef);
+  const [hint, setHint] = useState(
+    () => matchMedia('(pointer: coarse)').matches && !readFlag(HINT_KEY, false),
+  );
+  const dismissHint = useCallback(() => {
+    setHint(false);
+    try {
+      localStorage.setItem(HINT_KEY, '1');
+    } catch {
+      /* ignore */
+    }
+  }, []);
   const cursorRef = useRef<HTMLDivElement>(null);
   const [probeAt, setProbeAt] = useState<[number, number] | null>(null);
   const [diagOpen, setDiagOpen] = useState(false);
@@ -225,9 +244,9 @@ export function Studio({
     [setBrush],
   );
 
-  const showToast = useCallback((msg: string) => {
+  const showToast = useCallback((msg: string, ms = 2200) => {
     setToast(msg);
-    window.setTimeout(() => setToast((t) => (t === msg ? null : t)), 2200);
+    window.setTimeout(() => setToast((t) => (t === msg ? null : t)), ms);
   }, []);
 
   // ---- test harness hooks (headless runs and the Lab)
@@ -324,16 +343,25 @@ export function Studio({
   }, []);
 
   // ---- view helpers
-  const fitView = useCallback(() => {
+  const getFit = useCallback((): ViewTransform => {
     const c = canvasRef.current;
-    if (!c) return;
-    const sw = c.width;
-    const sh = c.height;
+    const sw = c?.width ?? 1;
+    const sh = c?.height ?? 1;
     const cw = engine.canvasWidth;
     const ch = engine.canvasHeight;
     const scale = Math.min(sw / cw, sh / ch) * 0.9;
-    engine.view = { scale, rotation: 0, tx: (sw - cw * scale) / 2, ty: (sh - ch * scale) / 2 };
+    return { scale, rotation: 0, tx: (sw - cw * scale) / 2, ty: (sh - ch * scale) / 2 };
   }, [canvasRef, engine]);
+  const fitView = useCallback(() => {
+    if (canvasRef.current) engine.view = getFit();
+  }, [canvasRef, engine, getFit]);
+  /** Fit with a glide (the Fit button, the zoom badge, F). */
+  const fitSmooth = useCallback(() => {
+    const cap = captureRef.current;
+    if (cap) cap.animateTo(getFit());
+    else fitView();
+  }, [getFit, fitView]);
+  const live = useRef({ overlay: false, hint: false, dismissHint, showToast });
 
   // ---- surface sizing + render loop
   useEffect(() => {
@@ -386,10 +414,22 @@ export function Studio({
       setView: (v: ViewTransform) => {
         engine.view = v;
       },
+      getBounds: () => ({
+        cw: engine.canvasWidth,
+        ch: engine.canvasHeight,
+        sw: c.width,
+        sh: c.height,
+      }),
+      isOverlayOpen: () => live.current.overlay,
+      onNavigate: (active) => {
+        if (active && live.current.hint) live.current.dismissHint();
+      },
       onStrokeBegin: (s) => {
         setInspector(null);
         setMenuOpen(false);
         setEditing(null);
+        if (isPhone()) setSideOpen(false);
+        if (live.current.hint) live.current.dismissHint();
         const b = brushRef.current;
         engine.beginStroke({ brushId: b.brushId, size: b.size, load: b.load }, s);
       },
@@ -409,10 +449,24 @@ export function Studio({
         setInspector(null);
         setMenuOpen(false);
         setEditing(null);
+        setDiagOpen(false);
+        if (isPhone()) setSideOpen(false);
         setProbeAt([sx, sy]);
       },
-      onTwoFingerTap: () => engine.undo(),
-      onThreeFingerTap: () => engine.redo(),
+      onTwoFingerTap: () => {
+        if (live.current.hint) live.current.dismissHint();
+        if (engine.canUndo) {
+          engine.undo();
+          live.current.showToast('Undo', 700);
+        } else live.current.showToast('Nothing to undo', 700);
+      },
+      onThreeFingerTap: () => {
+        if (live.current.hint) live.current.dismissHint();
+        if (engine.canRedo) {
+          engine.redo();
+          live.current.showToast('Redo', 700);
+        } else live.current.showToast('Nothing to redo', 700);
+      },
       onHover: (sx, sy, visible) => {
         const el = cursorRef.current;
         if (!el) return;
@@ -476,7 +530,7 @@ export function Studio({
         e.preventDefault();
         if (e.shiftKey) engine.redo();
         else engine.undo();
-      } else if (e.key === 'f' && !meta) fitView();
+      } else if (e.key === 'f' && !meta) fitSmooth();
       else if (e.key === '[')
         setBrush((b) => ({
           ...b,
@@ -503,7 +557,7 @@ export function Studio({
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [engine, fitView, setBrush]);
+  }, [engine, fitSmooth, setBrush]);
 
   const setViewMode = useCallback(
     (m: ViewMode) => {
@@ -603,9 +657,18 @@ export function Studio({
 
   const preset = useMemo(() => brushById(brush.brushId), [brush.brushId]);
   const dprNow = Math.min(DPR_CAP, window.devicePixelRatio || 1);
+  useEffect(() => {
+    live.current = {
+      overlay:
+        inspector !== null || menuOpen || editing !== null || diagOpen || (sideOpen && isPhone()),
+      hint,
+      dismissHint,
+      showToast,
+    };
+  });
 
   return (
-    <div className="chrome">
+    <div className="chrome" ref={chromeRef}>
       <TopBar
         title={engine.doc.title}
         strokes={engine.doc.undoCursor}
@@ -613,7 +676,7 @@ export function Studio({
         canRedo={engine.canRedo}
         onUndo={() => engine.undo()}
         onRedo={() => engine.redo()}
-        onFit={fitView}
+        onFit={fitSmooth}
         onExport={onExport}
         onDry={onDry}
         onMenu={() => {
@@ -636,6 +699,10 @@ export function Studio({
           onDiagnostics={() => {
             setMenuOpen(false);
             setDiagOpen(true);
+          }}
+          onGestures={() => {
+            setMenuOpen(false);
+            setHint(true);
           }}
           onNew={onNew}
           onOpen={onOpen}
@@ -705,6 +772,8 @@ export function Studio({
           }
         }}
       />
+      <ZoomBadge engine={engine} dpr={dprNow} getFit={getFit} onFit={fitSmooth} />
+      {hint && <GestureHint fingerPaints={fingerPaints} onDismiss={dismissHint} />}
       <BrushCursor ref={cursorRef} />
       {diagOpen && (
         <div className="sheet diagsheet">

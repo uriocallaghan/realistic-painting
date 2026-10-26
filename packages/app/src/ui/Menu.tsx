@@ -22,6 +22,8 @@ export function Menu(p: {
   mousePressure: number;
   setMousePressure: (v: number) => void;
   onDiagnostics: () => void;
+  /** Show the touch gestures cheat sheet again. */
+  onGestures: () => void;
   onNew: (spec: NewPaintingSpec) => void;
   onOpen: (id: string) => void;
   onDelete: (id: string) => Promise<void>;
@@ -37,6 +39,7 @@ export function Menu(p: {
   const [storage, setStorage] = useState<{ usage: number; quota: number } | null>(null);
   const desktop =
     typeof matchMedia === 'function' && matchMedia('(hover: hover) and (pointer: fine)').matches;
+  const touch = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
   const bigCanvas = p.engine.caps.limits.maxTextureDimension2D >= 4096 && desktop;
 
   useEffect(() => {
@@ -213,6 +216,12 @@ export function Menu(p: {
                 onChange={(e) => p.setMousePressure(parseFloat(e.target.value))}
               />
             </label>
+          )}
+          {touch && (
+            <button className="menu-item" onClick={p.onGestures} data-testid="menu-gestures">
+              <span>Gestures…</span>
+              <span className="sub">how to touch</span>
+            </button>
           )}
           <button className="menu-item" onClick={p.onDiagnostics} data-testid="menu-diagnostics">
             <span>Diagnostics…</span>
