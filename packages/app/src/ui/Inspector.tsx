@@ -1,6 +1,5 @@
 import type { Engine, Palette } from '@linseed/engine';
-import { BRUSHES, paletteOfPigment, pigmentById, pigmentHex } from '@linseed/engine';
-import { BrushPreview } from './BrushPreview';
+import { paletteOfPigment, pigmentById, pigmentHex } from '@linseed/engine';
 import type { BrushState } from './Studio';
 import type { InspectorKind } from './Dock';
 import { Icons } from './icons';
@@ -16,15 +15,17 @@ function colourLabel(id: string): string {
   return `${pal.name} · ${i + 1}`;
 }
 
-const TITLES: Record<InspectorKind, [string, string]> = {
-  brush: ['Tools', 'Each tile is a real mark the tool made.'],
+const TITLES: Record<SheetKind, [string, string]> = {
   paint: ['Paint on the brush', 'Two colours stay separate on the hairs and mix on the canvas.'],
   palettes: ['Palettes', ''],
   light: ['Canvas & light', 'The sheet you paint on and the lamp you see it by.'],
 };
 
+/** The tool picker is not a sheet: see ToolBox. */
+type SheetKind = Exclude<InspectorKind, 'brush'>;
+
 export function Inspector(p: {
-  kind: InspectorKind;
+  kind: SheetKind;
   brush: BrushState;
   palette: Palette;
   /** Every palette, with the painter's own colours in place. */
@@ -46,7 +47,7 @@ export function Inspector(p: {
       role="dialog"
       aria-label={TITLES[kind][0]}
     >
-      <header hidden={kind === 'brush'}>
+      <header>
         <div className="t">
           <h3>{TITLES[kind][0]}</h3>
           {TITLES[kind][1] && <span className="hint">{TITLES[kind][1]}</span>}
@@ -56,45 +57,6 @@ export function Inspector(p: {
         </button>
       </header>
       <div className="body">
-        {kind === 'brush' && (
-          <div data-testid="brush-picker" role="listbox" aria-label="Tools">
-            {[BRUSHES.filter((b) => b.loadsPaint), BRUSHES.filter((b) => !b.loadsPaint)].map(
-              (group, gi) => (
-                <div key={gi} className="brushes">
-                  {group.map((b) => (
-                    <button
-                      key={b.id}
-                      className="brushcard"
-                      role="option"
-                      aria-selected={brush.brushId === b.id}
-                      aria-pressed={brush.brushId === b.id}
-                      aria-label={b.name}
-                      title={`${b.name} — ${b.blurb}`}
-                      data-testid={`brush-${b.id}`}
-                      onClick={() => {
-                        setBrush((cur) => ({
-                          ...cur,
-                          brushId: b.id,
-                          size:
-                            cur.brushId === b.id
-                              ? cur.size
-                              : Math.min(
-                                  b.sizeRange[1],
-                                  Math.max(b.sizeRange[0], cur.size || b.defaultSize),
-                                ),
-                        }));
-                        p.onClose();
-                      }}
-                    >
-                      <BrushPreview id={b.id} />
-                    </button>
-                  ))}
-                </div>
-              ),
-            )}
-          </div>
-        )}
-
         {kind === 'paint' && (
           <>
             <div className="pair">

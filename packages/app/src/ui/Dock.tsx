@@ -3,7 +3,7 @@ import type { BrushPreset, Palette } from '@linseed/engine';
 import { pigmentById, pigmentHex } from '@linseed/engine';
 import type { BrushState } from './Studio';
 import { Icons } from './icons';
-import { BrushPreview } from './BrushPreview';
+import { ToolIcon } from './ToolBox';
 
 export type InspectorKind = 'brush' | 'paint' | 'palettes' | 'light';
 
@@ -81,7 +81,7 @@ export function Dock(p: {
         title={p.preset.name}
         data-testid="brush-tool"
       >
-        <BrushPreview id={p.preset.id} className="thumb" />
+        <ToolIcon id={p.preset.id} />
       </button>
       <button
         className="tool compact"

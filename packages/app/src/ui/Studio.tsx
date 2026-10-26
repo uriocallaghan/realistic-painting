@@ -16,6 +16,7 @@ import { PointerCapture } from '../input/PointerCapture';
 import { TopBar } from './TopBar';
 import { Dock, type InspectorKind } from './Dock';
 import { Inspector } from './Inspector';
+import { ToolBox } from './ToolBox';
 import { Rail } from './Rail';
 import { Menu, type NewPaintingSpec } from './Menu';
 import { Lab } from '../lab/Lab';
@@ -656,6 +657,18 @@ export function Studio({
   }, [engine, showToast]);
 
   const preset = useMemo(() => brushById(brush.brushId), [brush.brushId]);
+  /** Take up another tool, keeping the size when it fits the new tool's range. */
+  const pickTool = useCallback(
+    (id: string) => {
+      const b = brushById(id);
+      setBrush((cur) => ({
+        ...cur,
+        brushId: id,
+        size: Math.min(b.sizeRange[1], Math.max(b.sizeRange[0], cur.size || b.defaultSize)),
+      }));
+    },
+    [setBrush],
+  );
   const dprNow = Math.min(DPR_CAP, window.devicePixelRatio || 1);
   useEffect(() => {
     live.current = {
@@ -712,6 +725,9 @@ export function Studio({
         />
       )}
       <Rail brush={brush} preset={preset} setBrush={setBrush} zoom={engine.view.scale / dprNow} />
+      {inspector === 'brush' && (
+        <ToolBox brushId={brush.brushId} onPick={pickTool} onClose={() => setInspector(null)} />
+      )}
       <Dock
         brush={brush}
         preset={preset}
@@ -746,7 +762,7 @@ export function Studio({
           onClose={() => setEditing(null)}
         />
       )}
-      {inspector && (
+      {inspector && inspector !== 'brush' && (
         <Inspector
           kind={inspector}
           brush={brush}
