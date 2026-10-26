@@ -460,7 +460,16 @@ export const FLOW_FLOOR = 0.12;
  */
 export const TIP_TARGET_MIN = 0.15;
 
+/**
+ * Below its default size a brush holds less paint than it spends: the paint up the hair goes with the hair's
+ * volume (~size³) while a stroke spends it with its width (~size). Distance painted per load falls as
+ * (size / defaultSize)^RESERVOIR_FALLOFF, so a small brush runs dry after a short mark instead of painting as
+ * far as a big one. At and above the default size a brush paints the preset's `reservoir` distance.
+ */
+export const RESERVOIR_FALLOFF = 1.5;
+
 /** Reservoir mass one bristle holds at full load (paint up the hair, excluding the tip film). */
 export function brushReservoir(preset: BrushPreset, size: number): number {
-  return brushCapacity(preset, size) * preset.reservoir;
+  const small = Math.pow(Math.min(1, size / preset.defaultSize), RESERVOIR_FALLOFF);
+  return brushCapacity(preset, size) * preset.reservoir * small;
 }
