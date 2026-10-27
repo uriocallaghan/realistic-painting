@@ -15,3 +15,6 @@ blob-report/
 !.env.example
 bench-results/*.local.json
 artifacts/
+apple/VerbenaStudio.xcodeproj/
+apple/build/
+xcuserdata/

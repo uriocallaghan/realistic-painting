@@ -1,0 +1,173 @@
+#!/usr/bin/env node
+// Emits the Metal Shading Language twin of every WGSL shader for the native
+// Apple app (apple/VerbenaStudio/Engine/Shaders/Generated). WGSL stays the one
+// source of truth: the web engine and the Metal engine run the same maths.
+//
+// naga writes the MSL; this script then
+//   - gives each resource the Metal slot of its WGSL binding (buffers →
+//     [[buffer(n)]], textures → [[texture(n)]], samplers → [[sampler(n)]]),
+//     since naga-wasm exposes no binding map and leaves [[user(fake0)]],
+//   - wraps every translation in its own namespace (`deposit__km_lite::main_`)
+//     so all of them link into one offline-compiled default.metallib,
+//   - records each compute entry point's workgroup size in a Swift table.
+// Shaders that mix pigment are emitted once per pigment model.
+import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import * as naga from 'naga-wasm';
+
+const here = dirname(fileURLToPath(import.meta.url));
+const root = join(here, '..', '..');
+const dir = join(root, 'packages', 'engine', 'src', 'shaders');
+const outDir = join(root, 'apple', 'VerbenaStudio', 'Engine', 'Shaders', 'Generated');
+const tableOut = join(root, 'apple', 'VerbenaStudio', 'Engine', 'GPU', 'ShaderTable.swift');
+const INCLUDES = new Set(['common.wgsl', 'layers.wgsl', 'wash.wgsl']);
+const PIGMENT_MODELS = { km_lite: 'pigment_km_lite.wgsl', rgb_lite: 'pigment_rgb_lite.wgsl' };
+
+const read = (name) => readFileSync(join(dir, name), 'utf8');
+
+function compose(source, seen = new Set()) {
+  return source.replace(/^\/\/\s*#include\s+"([^"]+)"\s*$/gm, (_, inc) => {
+    if (seen.has(inc)) return '';
+    seen.add(inc);
+    return `// ---- begin ${inc}\n${compose(read(inc), seen)}\n// ---- end ${inc}\n`;
+  });
+}
+
+/** WGSL global name → binding number. */
+function bindingsOf(wgsl) {
+  const map = new Map();
+  for (const m of wgsl.matchAll(/@group\(0\)\s*@binding\((\d+)\)\s*var(?:<[^>]*>)?\s+(\w+)/g)) {
+    map.set(m[2], Number(m[1]));
+  }
+  return map;
+}
+
+/** Module-scope globals in declaration order: naga's `sizeN` fields index this list. */
+function globalsOf(wgsl) {
+  return [
+    ...wgsl.matchAll(/^\s*(?:@group\(\d+\)\s*@binding\(\d+\)\s*)?var(?:<[^>]*>)?\s+(\w+)\s*:/gm),
+  ].map((m) => m[1]);
+}
+
+/** Slot of naga's runtime-array sizes struct; no WGSL binding reaches it. */
+const SIZES_SLOT = 30;
+
+function slotAttr(type) {
+  if (/\bsampler\b/.test(type)) return 'sampler';
+  if (/\btexture/.test(type)) return 'texture';
+  return 'buffer';
+}
+
+function bindSlots(msl, bindings, label) {
+  return msl.replace(
+    /^(\s*,?\s*)(.+?)\s+(\w+)\s+\[\[user\(fake0\)\]\]/gm,
+    (_m, lead, type, name) => {
+      if (name === '_buffer_sizes') return `${lead}${type} ${name} [[buffer(${SIZES_SLOT})]]`;
+      let b = bindings.get(name);
+      // naga appends `_`/`_N` to names that clash with MSL keywords or other symbols.
+      if (b === undefined) b = bindings.get(name.replace(/_\d*$/, ''));
+      if (b === undefined) throw new Error(`${label}: no WGSL binding for MSL parameter ${name}`);
+      return `${lead}${type} ${name} [[${slotAttr(type)}(${b})]]`;
+    },
+  );
+}
+
+function namespaced(msl, ns) {
+  const lines = msl.split('\n');
+  const head = [];
+  let i = 0;
+  while (i < lines.length && /^(\/\/|#include|using |\s*$)/.test(lines[i])) head.push(lines[i++]);
+  return `${head.join('\n')}\nnamespace ${ns} {\n${lines.slice(i).join('\n')}\n} // namespace ${ns}\n`;
+}
+
+rmSync(outDir, { recursive: true, force: true });
+mkdirSync(outDir, { recursive: true });
+
+const entries = [];
+const files = readdirSync(dir)
+  .filter(
+    (f) => f.endsWith('.wgsl') && !INCLUDES.has(f) && !Object.values(PIGMENT_MODELS).includes(f),
+  )
+  .sort();
+
+function emit(name, variant, wgsl) {
+  const ns = variant ? `${name}__${variant}` : name;
+  const mod = naga.parseWgsl(wgsl);
+  const info = naga.validate(mod);
+  const out = naga.writeMsl(mod, info, { reflect: true });
+  const code = typeof out === 'string' ? out : out.code;
+  const reflected = typeof out === 'string' ? {} : out.reflection.entryPoints;
+  info.free?.();
+  mod.free?.();
+  const msl = namespaced(bindSlots(code, bindingsOf(wgsl), ns), ns);
+  if (msl.includes('fake0')) throw new Error(`${ns}: unbound resource left`);
+  // naga's `_mslBufferSizes { uint sizeK; ... }`: K is the index of the global
+  // in declaration order; the backend fills it with the bound buffers' lengths.
+  const globals = globalsOf(wgsl);
+  const binds = bindingsOf(wgsl);
+  const sizes = [
+    ...(msl.match(/struct _mslBufferSizes \{([^}]*)\}/)?.[1] ?? '').matchAll(/size(\d+)/g),
+  ].map((m) => {
+    const b = binds.get(globals[Number(m[1])]);
+    if (b === undefined) throw new Error(`${ns}: size${m[1]} is not a bound buffer`);
+    return b;
+  });
+  writeFileSync(
+    join(outDir, `${ns}.metal`),
+    `// GENERATED by packages/tools/emit-msl.mjs from ${name}.wgsl — do not edit.\n${msl}`,
+  );
+  for (const m of wgsl.matchAll(
+    /@(compute|vertex|fragment)(?:\s*@workgroup_size\(([^)]*)\))?\s*fn\s+(\w+)/g,
+  )) {
+    const [, stage, wg, fn] = m;
+    const size = (wg ?? '1').split(',').map((s) => Number(s.trim()));
+    while (size.length < 3) size.push(1);
+    entries.push({
+      key: `${ns}.${fn}`,
+      fn: `${ns}::${reflected[fn]?.name ?? fn}`,
+      stage,
+      size,
+      sizes,
+    });
+  }
+}
+
+for (const f of files) {
+  const name = f.replace(/\.wgsl$/, '');
+  const src = compose(read(f));
+  if (/\bpig_(mix|layer)\s*\(/.test(src)) {
+    for (const [variant, file] of Object.entries(PIGMENT_MODELS))
+      emit(name, variant, read(file) + '\n' + src);
+  } else {
+    emit(name, null, src);
+  }
+}
+
+const rows = entries
+  .map(
+    (e) =>
+      `    "${e.key}": ShaderEntry(function: "${e.fn}", workgroup: (${e.size.join(', ')}), sizedBuffers: [${e.sizes.join(', ')}]),`,
+  )
+  .join('\n');
+writeFileSync(
+  tableOut,
+  `// GENERATED by packages/tools/emit-msl.mjs — do not edit.
+// Every WGSL entry point, by "<shader>[__<pigment>].<entry>", with its Metal
+// function name, (for compute) its workgroup size, and the bindings whose
+// byte lengths naga reads from the sizes struct at buffer slot ${SIZES_SLOT}.
+
+struct ShaderEntry {
+  let function: String
+  let workgroup: (Int, Int, Int)
+  let sizedBuffers: [Int]
+}
+
+let shaderSizesSlot = ${SIZES_SLOT}
+
+let shaderTable: [String: ShaderEntry] = [
+${rows}
+]
+`,
+);
+console.log(`Emitted ${entries.length} entry points into ${outDir}`);

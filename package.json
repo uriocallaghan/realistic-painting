@@ -24,6 +24,7 @@
     "test:gpu": "LINSEED_GPU=1 playwright test --project=gpu-chrome",
     "bench": "LINSEED_GPU=1 playwright test --project=gpu-chrome tests/e2e/bench.spec.ts",
     "validate:shaders": "node packages/tools/validate-shaders.mjs",
+    "msl": "node packages/tools/emit-msl.mjs",
     "icons": "node packages/tools/make-icons.mjs",
     "previews": "MAKE_PREVIEWS=1 vitest run tests/visual/brush-previews.test.ts",
     "check": "npm run typecheck && npm run lint && npm run validate:shaders && npm run test && npm run build"
