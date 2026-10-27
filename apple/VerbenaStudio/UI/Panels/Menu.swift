@@ -302,10 +302,12 @@ struct Menu: View {
                 .accessibilityAddTraits(substrate == id ? [.isSelected] : [])
               }
             }
-            .padding(.horizontal, 12)
+            .padding(.horizontal, 22)
           }
           .scrollIndicators(.hidden)
-          .padding(.horizontal, -12)
+          // Runs to the sheet's edges, the first chip lined up with the body, softened where it scrolls on.
+          .scrollEdgeFade()
+          .padding(.horizontal, -22)
           .padding(.top, 8)
           .accessibilityLabel(Text("Surface"))
 
@@ -335,7 +337,11 @@ struct Menu: View {
 
   @ViewBuilder private var renameView: some View {
     VStack(spacing: 0) {
-      header(leading: { EmptyView() }, title: String(localized: "Rename"), hint: engine.doc.title)
+      // Like New painting: a way back to the menu beside the title.
+      header(
+        leading: {
+          RoundIconButton(icon: .back, label: String(localized: "Back")) { view = .root }
+        }, title: String(localized: "Rename"), hint: engine.doc.title)
       SheetScrollBody {
         VStack(alignment: .leading, spacing: 0) {
           // .field

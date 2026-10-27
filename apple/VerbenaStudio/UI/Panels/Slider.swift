@@ -27,7 +27,7 @@ struct SliderLayout {
   static let lightpad = SliderLayout(
     labelWidth: 18, valueWidth: 38, gap: 8, minHeight: 40, hideText: true, valueSize: 13)
   /** `.layer-pop .row` */
-  static let layerPop = SliderLayout(labelWidth: 58, valueWidth: 40)
+  static let layerPop = SliderLayout(labelWidth: 58, valueWidth: 44, valueSize: 13)
 }
 
 private struct SliderLayoutKey: EnvironmentKey {
@@ -109,6 +109,8 @@ struct Slider: View {
         .monospacedDigit()
         .foregroundStyle(Theme.text)
         .lineLimit(1)
+        // A value wider than its column (100 %, a long unit) spills into the gap instead of being cut to "…".
+        .fixedSize()
         .frame(width: layout.valueWidth, alignment: .trailing)
     }
     .frame(minHeight: layout.minHeight)

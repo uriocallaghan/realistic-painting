@@ -244,7 +244,7 @@ enum SheetPlacement {
   case dock
   /** `.sheet.side`: under the top bar on the right, 300 wide. */
   case side
-  /** `.sheet.picker`: over the dock, 272 wide. */
+  /** `.sheet.picker`: over the dock, 300 wide. */
   case picker
   /** `.sheet.diagsheet`: centred, under the top bar. */
   case diag
@@ -353,7 +353,8 @@ struct StudioSheet<Header: View, Content: View>: View {
     let room = L.vw - 2 * L.gap - L.sal - L.sar
     switch placement {
     case .dock, .diag: return min(560, room)
-    case .picker: return min(272, room)
+    // 272 on the web cuts the hex code to "#F2C…" in SF Mono; 300 shows all six digits.
+    case .picker: return min(300, room)
     case .side: return min(300, L.vw - 2 * L.gap)
     }
   }

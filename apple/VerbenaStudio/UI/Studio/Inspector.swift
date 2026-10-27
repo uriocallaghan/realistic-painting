@@ -55,8 +55,11 @@ private struct PaintSlot: View {
       .frame(width: 44, height: 44)
       .overlay(Circle().strokeBorder(.white.opacity(0.16), lineWidth: 1))
       VStack(alignment: .leading, spacing: 0) {
+        // SF is wider than the web's face: the name keeps to one line, the detail to two.
         Text(title).font(Theme.font(14)).foregroundStyle(Theme.text)
+          .lineLimit(1).minimumScaleFactor(0.85)
         Text(sub).font(Theme.font(12, weight: .regular)).foregroundStyle(Theme.text2)
+          .lineLimit(2)
       }
       .multilineTextAlignment(.leading)
       Spacer(minLength: 0)

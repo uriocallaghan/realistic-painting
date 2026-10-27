@@ -225,7 +225,7 @@ private struct LayerTools: View {
                 .foregroundStyle(Theme.text2)
             }
             .font(Theme.font(14))
-            .padding(.horizontal, 6)
+            // The name lines up with the Opacity label under it.
             .frame(maxWidth: .infinity, minHeight: 40, maxHeight: 40, alignment: .leading)
             .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
           }
@@ -456,8 +456,10 @@ private struct LayerStrip: View {
             }
           }
         }
-        .padding(.vertical, 4)
-        .padding(.horizontal, 8)
+        // Room for the active card's outer ring all round: it sits as far from the column's edge as the
+        // column's corners curve in, so card and column read as one family of radii.
+        .padding(.vertical, 6)
+        .padding(.horizontal, 12)
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { listH = $0 }
       }
       .scrollIndicators(.hidden)
@@ -483,7 +485,7 @@ private struct LayerStrip: View {
     }
     .padding(.top, 6)
     .padding(.bottom, 8)
-    .frame(width: 76)
+    .frame(width: 84)
     .background(SideGlass(shape: RoundedRectangle(cornerRadius: 26, style: .continuous)))
     // slide-in: from opacity 0, 24 pt to the right.
     .opacity(appeared ? 1 : 0)
@@ -561,7 +563,8 @@ private struct LayerRow: View {
       .buttonStyle(.plain)
       .opacity(PANEL_TOUCH || hover || !layer.visible ? 1 : 0)
       .animation(.timingCurve(0.22, 1, 0.36, 1, duration: Theme.tMed), value: hover)
-      .offset(x: 4 + 8, y: 4 + 8)
+      // The dot sits 4 pt inside the card's corner (its hit area still reaches past it).
+      .offset(x: 8 - 4, y: 8 - 4)
       .accessibilityLabel(
         layer.visible ? Text("Hide \(layer.name)") : Text("Show \(layer.name)"))
       .accessibilityIdentifier("layer-eye-\(index)")

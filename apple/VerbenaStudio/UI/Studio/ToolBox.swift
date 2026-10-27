@@ -349,6 +349,8 @@ struct ToolBox: View {
         .frame(height: layout.height)
       }
       .scrollIndicators(.hidden)
+      // Tools that run on past the tray's edge fade out rather than being sliced by it.
+      .scrollEdgeFade()
       .scrollPosition($position)
       .onScrollGeometryChange(for: CGRect.self) { g in
         CGRect(x: g.contentOffset.x, y: 0, width: g.containerSize.width, height: g.contentSize.width)

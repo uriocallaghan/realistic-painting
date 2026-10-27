@@ -99,12 +99,13 @@ struct ColourPicker: View {
     let picker: ColourPicker
     @Environment(\.sheetPeek) private var peek
     @Environment(\.sheetPeeking) private var peeking
-    var body: some View { picker.content(peek: peek, peeking: peeking) }
+    @Environment(\.studioLayout) private var L
+    var body: some View { picker.content(peek: peek, peeking: peeking, phone: L.phone) }
   }
 
   private var changed: Bool { hex.lowercased() != original.lowercased() }
 
-  fileprivate func content(peek: ((Bool) -> Void)?, peeking: Bool) -> some View {
+  fileprivate func content(peek: ((Bool) -> Void)?, peeking: Bool, phone: Bool) -> some View {
     let hueColor = Color(hue: hsv.h / 360, saturation: 1, brightness: 1)
     return VStack(spacing: 10) {
       // .sv
@@ -179,7 +180,9 @@ struct ColourPicker: View {
       pickrow
         .opacity(peeking ? 0.1 : 1)
     }
-    .padding(10)
+    // A phone's full-width sheet gives the pad the same margin its 30 pt corners curve in by; the floating
+    // popover keeps the web's 10.
+    .padding(phone ? EdgeInsets(top: 8, leading: 16, bottom: 14, trailing: 16) : EdgeInsets(top: 10, leading: 10, bottom: 10, trailing: 10))
   }
 
   private enum Axis { case h, s }

@@ -160,7 +160,8 @@ struct StudioView: View {
         onColour: { m.pickColour($0, $1) },
         onEdit: { m.onEdit($0) },
         onMix: { m.onMix() },
-        hideTones: m.sideOpen,
+        // The tones stand where the dock's own panels open: they make way rather than cover them.
+        hideTones: m.sideOpen || inspector == .brush || inspector == .palettes || m.editing != nil,
         onRect: { r in if m.dockRect != r { m.dockRect = r } })
         .ignoresSafeArea()
         .zIndex(19)

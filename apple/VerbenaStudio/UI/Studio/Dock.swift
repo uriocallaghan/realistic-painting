@@ -198,8 +198,6 @@ struct Dock: View {
    */
   @State private var kept: (id: String, hex: String)? = nil
   /** Which ends of the swatch strip have colours scrolled out of sight (they fade there). */
-  @State private var hidden = StripEdges()
-
   private var hasSecond: Bool { brush.load.secondary != nil }
 
   private func roleOf(_ id: String) -> Swatch.SwatchRole? {
@@ -346,15 +344,8 @@ struct Dock: View {
       }
       .scrollIndicators(.hidden)
       .scrollBounceBehavior(.basedOnSize)
-      .onScrollGeometryChange(for: StripEdges.self) { g in
-        StripEdges(
-          leading: g.contentOffset.x > 1,
-          trailing: g.contentOffset.x + g.containerSize.width < g.contentSize.width - 1)
-      } action: { _, edges in
-        withAnimation(.easeOut(duration: Theme.tFast)) { hidden = edges }
-      }
       // A soft edge where colours run on out of sight, instead of a hard cut through a swatch.
-      .mask { StripFade(edges: hidden) }
+      .scrollEdgeFade()
       .padding(.vertical, -7)
       .frame(maxWidth: natural)
       .opacity(preset.loadsPaint ? 1 : 0.4)
@@ -399,6 +390,27 @@ struct Dock: View {
 struct StripEdges: Equatable {
   var leading = false
   var trailing = false
+}
+
+/** On a horizontal scroller: a soft edge where its content runs on out of sight, a clean one where it ends. */
+struct ScrollEdgeFade: ViewModifier {
+  @State private var hidden = StripEdges()
+
+  func body(content: Content) -> some View {
+    content
+      .onScrollGeometryChange(for: StripEdges.self) { g in
+        StripEdges(
+          leading: g.contentOffset.x > 1,
+          trailing: g.contentOffset.x + g.containerSize.width < g.contentSize.width - 1)
+      } action: { _, edges in
+        withAnimation(.easeOut(duration: Theme.tFast)) { hidden = edges }
+      }
+      .mask { StripFade(edges: hidden) }
+  }
+}
+
+extension View {
+  func scrollEdgeFade() -> some View { modifier(ScrollEdgeFade()) }
 }
 
 /** Opaque in the middle, fading to clear over 28 pt at an end that has more colours beyond it. */
