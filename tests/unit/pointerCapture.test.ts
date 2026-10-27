@@ -185,14 +185,30 @@ describe('two-finger gestures', () => {
     ptr(el, 'pointerdown', 1, 150, 400);
     ptr(el, 'pointerdown', 2, 250, 400);
     advance(16);
-    // Just past the dead zone: the view eases in rather than jumping.
+    // Just past the dead zone: the view catches up rather than jumping.
     ptr(el, 'pointermove', 1, 140, 400);
-    expect(Math.abs(view().scale - 1)).toBeLessThan(0.02);
+    expect(Math.abs(view().scale - 1)).toBeLessThan(0.06);
     advance(16);
     ptr(el, 'pointermove', 1, 90, 400);
     ptr(el, 'pointermove', 2, 310, 400);
     expect(view().scale).toBeGreaterThan(1.5);
     expect(log.undo).toBe(0);
+  });
+
+  it('a fast pinch stops dead when the fingers lift: no glide, no bounce', () => {
+    const { el, view } = setup();
+    ptr(el, 'pointerdown', 1, 150, 400);
+    ptr(el, 'pointerdown', 2, 250, 400);
+    for (let i = 1; i <= 6; i++) {
+      advance(8);
+      ptr(el, 'pointermove', 1, 150 - i * 30, 400 + i * 20);
+      ptr(el, 'pointermove', 2, 250 + i * 30, 400 + i * 20);
+    }
+    const lifted = { ...view() };
+    ptr(el, 'pointerup', 1, 0, 0);
+    ptr(el, 'pointerup', 2, 0, 0);
+    advance(500);
+    expect(view()).toEqual(lifted);
   });
 
   it('two fingers moving together pan, even though their events arrive one at a time', () => {

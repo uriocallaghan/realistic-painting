@@ -103,27 +103,39 @@ export interface ViewBounds {
 }
 
 /**
- * Keep the canvas reachable: the centre of the screen must stay over the canvas
- * (plus a margin of a quarter of the screen), whatever the zoom or rotation.
- * Returns the same object when no change is needed.
+ * Keep the canvas reachable: a strip of it (a fifth of the screen, or all of
+ * it when it is smaller) always stays on screen. Inside that, the view is
+ * free, so zooming about the cursor never fights the clamp. Returns the same
+ * object when no change is needed.
  */
 export function clampToCanvas(view: ViewTransform, b: ViewBounds): ViewTransform {
   const c = Math.cos(view.rotation);
   const s = Math.sin(view.rotation);
-  // The canvas point under the screen centre: M⁻¹ · (centre − t), M = scale·R.
-  const dx = b.sw / 2 - view.tx;
-  const dy = b.sh / 2 - view.ty;
-  const px = (c * dx + s * dy) / view.scale;
-  const py = (-s * dx + c * dy) / view.scale;
-  const m = (0.25 * Math.min(b.sw, b.sh)) / view.scale;
-  const qx = Math.min(b.cw + m, Math.max(-m, px));
-  const qy = Math.min(b.ch + m, Math.max(-m, py));
-  if (qx === px && qy === py) return view;
-  return {
-    ...view,
-    tx: b.sw / 2 - view.scale * (c * qx - s * qy),
-    ty: b.sh / 2 - view.scale * (s * qx + c * qy),
-  };
+  // Screen bounding box of the canvas.
+  let x0 = Infinity;
+  let x1 = -Infinity;
+  let y0 = Infinity;
+  let y1 = -Infinity;
+  for (const [px, py] of [
+    [0, 0],
+    [b.cw, 0],
+    [0, b.ch],
+    [b.cw, b.ch],
+  ] as const) {
+    const x = view.scale * (c * px - s * py) + view.tx;
+    const y = view.scale * (s * px + c * py) + view.ty;
+    x0 = Math.min(x0, x);
+    x1 = Math.max(x1, x);
+    y0 = Math.min(y0, y);
+    y1 = Math.max(y1, y);
+  }
+  const m = 0.2 * Math.min(b.sw, b.sh);
+  const mx = Math.min(m, x1 - x0);
+  const my = Math.min(m, y1 - y0);
+  const dx = Math.max(0, mx - x1) - Math.max(0, x0 - (b.sw - mx));
+  const dy = Math.max(0, my - y1) - Math.max(0, y0 - (b.sh - my));
+  if (dx === 0 && dy === 0) return view;
+  return { ...view, tx: view.tx + dx, ty: view.ty + dy };
 }
 
 const TAU = Math.PI * 2;

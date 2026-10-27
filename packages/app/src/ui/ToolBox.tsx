@@ -137,10 +137,10 @@ export function ToolIcon({ id, hex }: { id: string; hex?: string }) {
 
 const PAD = 12; // box edge to the first slot
 const SEP = 13; // the hairline between two compartments, with room either side
-const FOOT = 14; // every tool's working end stands this far below the top of its slot
+const FOOT = 22; // every tool's working end stands this far below the top of its slot, raised or not
 const RISE = 16; // how far the picked tool comes up
 const PILL_H = 36;
-const CAPS_H = 44; // the band of collection capsules along the top of the box
+const CAPS_H = 48; // the band of collection capsules along the top of the box, clear of the tools
 const MM = 1.3; // px per mm
 const SHOWN = 72; // mm of each tool that stands above the dock, from its tip: the head and the ferrule
 

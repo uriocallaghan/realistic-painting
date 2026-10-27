@@ -20,7 +20,6 @@ import {
   composeGesture,
   lerpView,
   rotateAbout,
-  snapRotation,
   zoomAbout,
   type ViewBounds,
 } from './gestureMath';
@@ -68,8 +67,10 @@ interface Gesture {
   /** when the second finger landed */
   t: number;
   moved: boolean;
-  /** still easing out of the tap dead zone (false once re-anchored on new fingers) */
+  /** still catching up out of the tap dead zone (false once re-anchored on new fingers) */
   soft: boolean;
+  /** the fingers have turned past the rotation dead zone */
+  rotating: boolean;
   maxTouches: number;
 }
 
@@ -84,8 +85,10 @@ const SLOP = 5;
 /** CSS px the two fingers may travel and still count as a tap. */
 const TAP_SLOP = 8;
 const TAP_MS = 300;
-/** CSS px over which a two-finger gesture eases in after leaving the tap dead zone. */
-const RAMP = 12;
+/** CSS px over which a two-finger gesture catches up after leaving the tap dead zone. */
+const RAMP = 6;
+/** A pinch only starts turning the canvas once the fingers have turned this far. */
+const ROTATE_DEADZONE = (8 * Math.PI) / 180;
 /** Inertia: time constant (ms) and the speed (device px / ms) below which it stops. */
 const FLING_TAU = 280;
 const FLING_MIN = 0.04;
@@ -178,7 +181,7 @@ export class PointerCapture {
    * arrive while a glide is running stack on its target, so a fast spin of
    * the wheel or a held key keeps accelerating instead of restarting.
    */
-  zoomBy(factor: number, sx?: number, sy?: number, ms = 160): void {
+  zoomBy(factor: number, sx?: number, sy?: number, ms = 110): void {
     const b = this.cb.getBounds?.();
     const x = sx ?? (b ? b.sw / 2 : 0);
     const y = sy ?? (b ? b.sh / 2 : 0);
@@ -191,13 +194,6 @@ export class PointerCapture {
   private clamp(v: ViewTransform): ViewTransform {
     const b = this.cb.getBounds?.();
     return b ? clampToCanvas(v, b) : v;
-  }
-
-  /** After a navigation gesture: ease the canvas back within reach if it was pushed out. */
-  private settle(): void {
-    const v = this.cb.getView();
-    const c = this.clamp(v);
-    if (c !== v) this.animateTo(c, 220);
   }
 
   private setNavigating(on: boolean): void {
@@ -228,7 +224,7 @@ export class PointerCapture {
 
   private fling(vx: number, vy: number): void {
     const speed = Math.hypot(vx, vy);
-    if (speed < 0.25) return this.settle();
+    if (speed < 0.25) return;
     const k = Math.min(1, FLING_MAX / speed);
     vx *= k;
     vy *= k;
@@ -306,7 +302,6 @@ export class PointerCapture {
   private dropFingers(): void {
     this.clearPending();
     if (this.painting !== null && this.paintingType === 'touch') this.finish();
-    if (this.gesture?.moved || this.panDrag?.moved) this.settle();
     this.gesture = null;
     this.panDrag = null;
     this.tapStart = null;
@@ -412,6 +407,7 @@ export class PointerCapture {
       t,
       moved: false,
       soft: true,
+      rotating: false,
       maxTouches: this.touches.size,
     };
   }
@@ -462,12 +458,19 @@ export class PointerCapture {
       const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
       this.record(e.timeStamp, mid.x, mid.y, Math.hypot(b.x - a.x, b.y - a.y));
       let next = composeGesture(g.view, g.p1, g.p2, a, b);
-      // Ease in over the next few px, so leaving the tap dead zone does not jump.
+      // Catch up with the fingers over a few px after the tap dead zone,
+      // instead of jumping by it.
       if (g.soft && past < RAMP) {
         const k = Math.max(0, past) / RAMP;
-        next = lerpView(g.view, next, k * k * (3 - 2 * k));
+        next = lerpView(g.view, next, k * (2 - k));
       }
-      this.cb.setView(snapRotation(next, mid.x, mid.y));
+      // A pinch keeps the canvas upright until the fingers clearly turn; then
+      // it turns from where it is, without a jump.
+      let turn = next.rotation - g.view.rotation;
+      if (!g.rotating && Math.abs(turn) > ROTATE_DEADZONE) g.rotating = true;
+      turn = g.rotating ? turn - Math.sign(turn) * ROTATE_DEADZONE : 0;
+      next = rotateAbout(next, mid.x, mid.y, g.view.rotation + turn - next.rotation);
+      this.cb.setView(this.clamp(next));
       return;
     }
 
@@ -499,7 +502,9 @@ export class PointerCapture {
         d.moved = true;
         this.setNavigating(true);
       }
-      this.cb.setView({ ...d.view, tx: d.view.tx + (sx - d.x), ty: d.view.ty + (sy - d.y) });
+      this.cb.setView(
+        this.clamp({ ...d.view, tx: d.view.tx + (sx - d.x), ty: d.view.ty + (sy - d.y) }),
+      );
       this.record(e.timeStamp, sx, sy);
     }
   };
@@ -518,10 +523,8 @@ export class PointerCapture {
         this.gesture = null;
         this.panDrag = null;
         if (g.moved) {
+          // The canvas stays exactly where the fingers left it.
           this.setNavigating(false);
-          const v = cancelled ? null : this.releaseVelocity(e.timeStamp, 0.03);
-          if (v) this.fling(v.vx, v.vy);
-          else this.settle();
         } else if (!cancelled && e.timeStamp - g.t < TAP_MS) {
           if (g.maxTouches >= 3) this.cb.onThreeFingerTap?.();
           else this.cb.onTwoFingerTap?.();
@@ -564,7 +567,6 @@ export class PointerCapture {
         this.setNavigating(false);
         const v = cancelled || e.pointerType === 'mouse' ? null : this.releaseVelocity(e.timeStamp);
         if (v) this.fling(v.vx, v.vy);
-        else this.settle();
       }
     }
     this.panDrag = null;

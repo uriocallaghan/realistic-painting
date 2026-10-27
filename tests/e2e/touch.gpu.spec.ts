@@ -66,7 +66,7 @@ test('a finger paints one stroke; two fingers landing together paint nothing and
   await expect(page.locator('.toast')).toHaveText('Undo');
 });
 
-test('pinch zooms by the finger distance, the badge appears and Fit glides back', async ({
+test('pinch zooms by the finger distance and F glides back to fit', async ({
   page,
 }) => {
   const { touch, view } = await setup(page);
@@ -90,13 +90,11 @@ test('pinch zooms by the finger distance, the badge appears and Fit glides back'
   expect(v1.scale! / v0.scale!).toBeGreaterThan(2);
   // The few degrees of wobble do not tilt an upright canvas.
   expect(v1.rotation).toBe(0);
-  await expect(page.getByTestId('zoom-badge')).toBeVisible();
-  await page.getByTestId('zoom-badge').tap();
+  await page.keyboard.press('f');
   await expect.poll(async () => (await view()).scale).toBeCloseTo(v0.scale!, 3);
-  await expect(page.getByTestId('zoom-badge')).toHaveCount(0);
 });
 
-test('a canvas flung away is eased back within reach', async ({ page }) => {
+test('a canvas pushed away stays within reach', async ({ page }) => {
   const { touch, view } = await setup(page);
   await touch('touchStart', [
     [100, 400],
@@ -113,8 +111,8 @@ test('a canvas flung away is eased back within reach', async ({ page }) => {
   await touch('touchEnd', []);
   await page.waitForTimeout(1500);
   const v = await view();
-  // The screen centre is still over (or within a quarter screen of) the canvas.
-  expect(v.tx!).toBeLessThanOrEqual(786 / 2 + 0.25 * 786 + 1);
+  // A strip of the canvas, a fifth of the screen, is still on screen.
+  expect(v.tx!).toBeLessThanOrEqual(786 - 0.2 * 786 + 1);
 });
 
 test('a sheet is dragged down to dismiss, and holding a slider makes it see-through', async ({

@@ -77,12 +77,23 @@ describe('view helpers for touch', () => {
     const b = { cw: 1000, ch: 1000, sw: 400, sh: 800 };
     const far = { scale: 1, rotation: 0.7, tx: 90000, ty: -50000 };
     const c = clampToCanvas(far, b);
-    const [px, py] = screenToCanvas(c, b.sw / 2, b.sh / 2);
-    const m = (0.25 * Math.min(b.sw, b.sh)) / c.scale;
-    expect(px).toBeGreaterThanOrEqual(-m - 1e-6);
-    expect(px).toBeLessThanOrEqual(b.cw + m + 1e-6);
-    expect(py).toBeGreaterThanOrEqual(-m - 1e-6);
-    expect(py).toBeLessThanOrEqual(b.ch + m + 1e-6);
+    // A strip of the canvas, a fifth of the screen wide, is back on screen.
+    const m = 0.2 * Math.min(b.sw, b.sh);
+    const pts = [
+      [0, 0],
+      [b.cw, 0],
+      [0, b.ch],
+      [b.cw, b.ch],
+    ].map(([x, y]) => canvasToScreen(c, x!, y!));
+    const xs = pts.map((p) => p[0]);
+    const ys = pts.map((p) => p[1]);
+    expect(Math.max(...xs)).toBeGreaterThanOrEqual(m - 1e-6);
+    expect(Math.min(...xs)).toBeLessThanOrEqual(b.sw - m + 1e-6);
+    expect(Math.max(...ys)).toBeGreaterThanOrEqual(m - 1e-6);
+    expect(Math.min(...ys)).toBeLessThanOrEqual(b.sh - m + 1e-6);
+    // Zoomed out with the canvas off to one side of the cursor: left alone.
+    const side = { scale: 0.1, rotation: 0, tx: 10, ty: 20 };
+    expect(clampToCanvas(side, b)).toBe(side);
     // A view already in reach is returned untouched.
     const ok = { scale: 0.4, rotation: 0, tx: 0, ty: 100 };
     expect(clampToCanvas(ok, b)).toBe(ok);

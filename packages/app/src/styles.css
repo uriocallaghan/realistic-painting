@@ -907,6 +907,7 @@ input[type='range']::-moz-range-thumb {
   overflow-x: auto;
   scrollbar-width: none;
   pointer-events: auto;
+  padding: 3px;
   background: rgba(255, 255, 255, 0.06);
 }
 .tb-caps::-webkit-scrollbar {
@@ -915,6 +916,8 @@ input[type='range']::-moz-range-thumb {
 .tb-caps button {
   position: relative;
   flex: none;
+  min-height: 30px;
+  padding: 0 12px;
   white-space: nowrap;
   font-size: 13px;
   letter-spacing: -0.006em;
@@ -1967,49 +1970,6 @@ input[type='range']::-moz-range-thumb {
 :where(.sheet, .side-panel) * {
   /* zero specificity: controls that already animate keep their own transition */
   transition: opacity var(--t-med) var(--out);
-}
-
-/* Zoom / rotation pill; tap to fit. */
-.zoombadge {
-  position: absolute;
-  left: 50%;
-  top: calc(var(--sat) + var(--gap) + var(--control) + 18px);
-  transform: translateX(-50%);
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  height: 36px;
-  padding: 0 6px 0 14px;
-  border-radius: var(--r-pill);
-  font-weight: 500;
-  font-size: 13px;
-  font-variant-numeric: tabular-nums;
-  z-index: 12;
-  animation: drop var(--t-med) var(--out) both;
-}
-.zoombadge .deg {
-  color: var(--text-2);
-}
-.zoombadge .fit {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  height: 28px;
-  padding: 0 11px 0 8px;
-  border-radius: var(--r-pill);
-  background: var(--fill-2);
-}
-.zoombadge .fit svg {
-  width: 15px;
-  height: 15px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.8;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-.zoombadge:active .fit {
-  background: var(--fill-3);
 }
 
 /* First-run gesture cheat sheet. */

@@ -27,7 +27,6 @@ import { Diagnostics } from './Diagnostics';
 import { ColourPicker } from './ColourPicker';
 import { SidePanel } from './SidePanel';
 import { GestureHint } from './GestureHint';
-import { ZoomBadge } from './ZoomBadge';
 import { useSheetGestures } from './useSheetGestures';
 import type { CanvasFormat } from './CanvasSettings';
 import { paintStroke, playScene, sceneById } from '../lab/scenes';
@@ -897,7 +896,6 @@ export function Studio({
           }
         }}
       />
-      <ZoomBadge engine={engine} dpr={dprNow} getFit={getFit} onFit={fitSmooth} />
       {hint && <GestureHint fingerPaints={fingerPaints} onDismiss={dismissHint} />}
       <BrushCursor ref={cursorRef} />
       {diagOpen && (
