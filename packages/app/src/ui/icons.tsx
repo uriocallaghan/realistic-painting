@@ -62,13 +62,12 @@ export const Icons = {
       <circle cx="15.3" cy="8.2" r="1.1" />
     </I>
   ),
-  /** Light & surface: a lamp raking over ridged paint. */
+  /** Canvas & light: a sun (Lucide sun-medium, ISC). */
   surface: () => (
     <I label="surface">
-      <circle cx="17" cy="6.5" r="2.5" />
-      <path d="M17 1.8v1M21.7 6.5h-1M20.3 3.2l-.7.7" />
-      <path d="M2.5 19.5c2-3.5 3.5-5 5-5s2.5 3 4.5 3 2.5-4.5 4.5-4.5 3 3.5 5 6.5" />
-      <path d="M2.5 21.5h19" />
+      <circle cx="12" cy="12" r="4" />
+      <path d="M12 3v1M12 20v1M3 12h1M20 12h1" />
+      <path d="m18.364 5.636-.707.707M6.343 17.657l-.707.707M5.636 5.636l.707.707M17.657 17.657l.707.707" />
     </I>
   ),
   depth: () => (
