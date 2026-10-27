@@ -1774,11 +1774,9 @@ input[type='range']::-moz-range-thumb {
     --dock-zoom: 1;
     --dock-h: 116px;
   }
-  .topbar .title span {
+  /* The logo opens the menu; the title gives its room to the quick actions. */
+  .topbar .title {
     display: none;
-  }
-  .topbar .title b {
-    max-width: 30vw;
   }
   .topbar .hide-phone {
     display: none;
