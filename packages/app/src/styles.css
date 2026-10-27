@@ -711,33 +711,27 @@ input[type='range']::-moz-range-thumb {
 .swatches[data-mix='true'] .sw:not([data-role]) {
   animation: wiggle 0.9s var(--out) infinite alternate;
 }
-/* Tones of the loaded colour, unfolding beside it: darker left, lighter right. */
+/* Tones bar: the loaded colour with two lighter tones above it and two darker
+   below, standing on the right edge above the dock. */
+.tonebar {
+  position: absolute;
+  right: calc(var(--sar) + var(--gap));
+  bottom: calc(var(--sab) + var(--gap) + var(--dock-h) + 12px);
+  z-index: 18;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 6px;
+  border-radius: var(--r-pill);
+  animation: fade var(--t-slow) var(--out) both;
+}
+.tonebar[data-inactive='true'] .sw {
+  opacity: 0.4;
+}
 .sw.tone {
-  width: 28px;
-  height: 28px;
-  animation: tone-in 0.38s var(--spring) backwards;
-  animation-delay: calc((var(--d) - 1) * 60ms);
-}
-.sw.tone[data-leaving] {
-  pointer-events: none;
-  animation: tone-out 0.22s var(--out) forwards;
-  animation-delay: calc((2 - var(--d)) * 40ms);
-}
-@keyframes tone-in {
-  from {
-    width: 0;
-    margin-inline: -3.5px;
-    opacity: 0;
-    transform: scale(0.2);
-  }
-}
-@keyframes tone-out {
-  to {
-    width: 0;
-    margin-inline: -3.5px;
-    opacity: 0;
-    transform: scale(0.2);
-  }
+  width: 32px;
+  height: 32px;
 }
 @keyframes wiggle {
   to {
@@ -981,24 +975,21 @@ input[type='range']::-moz-range-thumb {
   background: linear-gradient(to bottom, rgba(255, 255, 255, 0.16), rgba(255, 255, 255, 0.03));
   box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.2);
 }
-.tb-slot img {
-  position: absolute;
-  display: block;
-  pointer-events: none;
+.tb-slot .toolart {
   opacity: 0.82;
   transition:
     transform var(--t-med) var(--spring),
     opacity var(--t-fast);
 }
-.tb-slot[aria-selected='true'] img {
+.tb-slot[aria-selected='true'] .toolart {
   opacity: 1;
 }
 @media (hover: hover) {
-  .tb-slot:hover img {
+  .tb-slot:hover .toolart {
     opacity: 1;
   }
 }
-.tb-slot:active img {
+.tb-slot:active .toolart {
   transform: translateY(-6px);
 }
 .tb-slot:focus-visible {
@@ -1105,6 +1096,26 @@ input[type='range']::-moz-range-thumb {
 .pb-pal:focus-visible {
   outline: 2px solid #fff;
   outline-offset: -2px;
+}
+
+/* A tool's drawing with the loaded colour added onto its mask, so the colour changes at once. */
+.toolart {
+  position: absolute;
+  display: block;
+  pointer-events: none;
+  isolation: isolate;
+}
+.toolart img {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.toolart i {
+  position: absolute;
+  inset: 0;
+  mix-blend-mode: plus-lighter;
+  mask-size: 100% 100%;
+  -webkit-mask-size: 100% 100%;
 }
 
 /* Dock tool button: the tool in hand, laid on its side. */
@@ -1775,7 +1786,11 @@ input[type='range']::-moz-range-thumb {
     --gap: 10px;
     /* Full size on a phone: the colours must be thumb-sized. */
     --dock-zoom: 1;
-    --dock-h: 116px;
+    --dock-h: 64px;
+  }
+  /* No room for the tones bar on a phone: the picker gives every tone. */
+  .tonebar {
+    display: none;
   }
   /* The logo opens the menu; the title gives its room to the quick actions. */
   .topbar .title {
@@ -1784,22 +1799,23 @@ input[type='range']::-moz-range-thumb {
   .topbar .hide-phone {
     display: none;
   }
-  /* Two-row dock: colours on top (thumb reach), tools below. */
+  /* One-row dock across the screen: the tool, the colours scrolling, palettes. */
   .dock {
     width: auto;
     max-width: none;
-    flex-wrap: wrap;
-    justify-content: space-between;
-    row-gap: 6px;
-    border-radius: 30px;
-    padding: 8px;
   }
+  /* A shorter tool button: the tool keeps its tip in view, its handle runs off the left. */
   .tool.brushbtn {
-    border-radius: 22px;
+    width: 68px;
+  }
+  .tool.brushbtn .toolicon {
+    translate: -24px 0;
+  }
+  .tool.compact {
+    padding: 0 6px;
   }
   .dock .colours {
-    order: -1;
-    flex: 1 0 100%;
+    flex: 1 1 auto;
   }
   .dock .sep {
     display: none;

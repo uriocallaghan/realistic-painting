@@ -838,6 +838,7 @@ export function Studio({
           setEditing((cur) => (cur === slot ? null : slot));
         }}
         onMix={() => setMix((m) => !m)}
+        hideTones={sideOpen}
       />
       {editing !== null && palette.pigments[editing] && (
         <ColourPicker

@@ -1,7 +1,7 @@
 import { Fragment, memo, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { BrushCollection, BrushPreset } from '@linseed/engine';
 import { BRUSHES, COLLECTIONS } from '@linseed/engine';
-import { artHeight, toolArt, useToolArt, type Tint } from './toolArt';
+import { artHeight, toolArt, useToolArt, type Load } from './toolArt';
 
 /**
  * Where each tool's drawing sits in its 60 × 300 mm frame (working end up): `tip` is where the drawing starts,
@@ -103,11 +103,35 @@ const ART: Record<
   'water-brush': { tip: 12, end: 60, w: 10, trait: 'Spreads and softens wet ink' },
 };
 
-/** The loaded colour on the part of a tool that holds it; tools that only move paint stay bare. */
-const tintOf = (id: string, hex: string | undefined): Tint | undefined => {
+/** The part of a tool that holds the loaded colour; tools that only move paint stay bare. */
+const loadOf = (id: string): Load | undefined => {
   const l = ART[id]?.load;
-  return l && hex ? { hex, from: l[0], to: l[1], solid: l[2] } : undefined;
+  return l ? { from: l[0], to: l[1], solid: l[2] } : undefined;
 };
+
+/** A tool's bitmap, with the colour laid over its mask (see `.toolart`): a new colour costs nothing. */
+function ArtImg(p: {
+  src: string;
+  mask?: string;
+  hex?: string;
+  className?: string;
+  style: React.CSSProperties;
+}) {
+  return (
+    <span className={p.className ? `toolart ${p.className}` : 'toolart'} style={p.style}>
+      <img src={p.src} alt="" draggable={false} decoding="async" />
+      {p.mask && p.hex && (
+        <i
+          style={{
+            background: p.hex,
+            maskImage: `url(${p.mask})`,
+            WebkitMaskImage: `url(${p.mask})`,
+          }}
+        />
+      )}
+    </span>
+  );
+}
 
 /** Where a tool's drawing starts in its frame, in mm: the box lines the tools up by their tips. */
 const tipOf = (id: string) => (ART[id] ?? ART['hog-flat']!).tip;
@@ -124,12 +148,13 @@ function iconLayout(id: string) {
 export function ToolIcon({ id, hex }: { id: string; hex?: string }) {
   useToolArt();
   const { s, left, crop } = iconLayout(id);
+  const art = toolArt(id, 60 * s, crop, true, loadOf(id));
   return (
-    <img
+    <ArtImg
       className="toolicon"
-      src={toolArt(id, 60 * s, crop, true, tintOf(id, hex))}
-      alt=""
-      draggable={false}
+      src={art.src}
+      mask={art.mask}
+      hex={hex}
       style={{ left, top: 26 + 30 * s, width: 60 * s, height: artHeight(60 * s, crop) }}
     />
   );
@@ -186,7 +211,7 @@ function boxLayout(dock: DOMRect) {
  * Draws every tool's bitmap for the box ahead of time, while nothing else is happening, so the box opens on
  * finished pictures. The tool in hand comes first.
  */
-export function usePrewarmTools(brushId: string, hex?: string) {
+export function usePrewarmTools(brushId: string) {
   const dock = useDockRect();
   useEffect(() => {
     if (!dock) return;
@@ -196,13 +221,13 @@ export function usePrewarmTools(brushId: string, hex?: string) {
       // Outwards from the tool in hand along the row: the ones beside it are seen first.
       const near = ORDER.map((b, i) => ({ b, d: Math.abs(i - cur) })).sort((x, y) => x.d - y.d);
       for (const { b } of near) {
-        toolArt(b.id, 60 * mm, crop + tipOf(b.id), false, tintOf(b.id, hex));
+        toolArt(b.id, 60 * mm, crop + tipOf(b.id), false, loadOf(b.id));
         const icon = iconLayout(b.id);
-        toolArt(b.id, 60 * icon.s, icon.crop, false, tintOf(b.id, hex));
+        toolArt(b.id, 60 * icon.s, icon.crop, false, loadOf(b.id));
       }
     }, 400);
     return () => window.clearTimeout(id);
-  }, [dock?.width, dock?.height, hex]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [dock?.width, dock?.height]); // eslint-disable-line react-hooks/exhaustive-deps
 }
 
 /** One tool in its slot. Only the slots whose tool is picked or put down re-render. */
@@ -213,6 +238,8 @@ const Slot = memo(function Slot(p: {
   mm: number;
   crop: number;
   src: string;
+  mask?: string;
+  hex?: string;
   onTap: (id: string, on: boolean) => void;
   innerRef?: React.Ref<HTMLButtonElement>;
 }) {
@@ -229,11 +256,10 @@ const Slot = memo(function Slot(p: {
       data-testid={`brush-${b.id}`}
       onClick={() => p.onTap(b.id, on)}
     >
-      <img
+      <ArtImg
         src={p.src}
-        alt=""
-        draggable={false}
-        decoding="async"
+        mask={p.mask}
+        hex={p.hex}
         style={{
           left: (slot - 60 * mm) / 2,
           top: FOOT - tipOf(b.id) * mm,
@@ -372,6 +398,7 @@ export function ToolBox(p: {
             >
               {g.tools.map((b) => {
                 const on = b.id === cur.id;
+                const art = toolArt(b.id, 60 * mm, crop + tipOf(b.id), true, loadOf(b.id));
                 return (
                   <Slot
                     key={b.id}
@@ -380,7 +407,9 @@ export function ToolBox(p: {
                     slot={slot}
                     mm={mm}
                     crop={crop + tipOf(b.id)}
-                    src={toolArt(b.id, 60 * mm, crop + tipOf(b.id), true, tintOf(b.id, p.hex))}
+                    src={art.src}
+                    mask={art.mask}
+                    hex={art.mask && p.hex}
                     onTap={onTap}
                     innerRef={on ? picked : undefined}
                   />
