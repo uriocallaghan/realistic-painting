@@ -4,7 +4,7 @@
  * a snapshot of the state and writes the live one; the caught ink joins the film once per advance, as
  * wash_lay does once per frame.
  */
-import { WASH, granulation, inkAbsorb, inkStrength } from '../stroke/wash';
+import { WASH, granulation, inkAbsorb, inkHueLock, inkStrength } from '../stroke/wash';
 import type { PigmentMath, RGB } from '../pigment/PigmentMath';
 import { beadSurface, waterResist } from '../stroke/media';
 
@@ -358,7 +358,12 @@ export class CpuWash {
     ];
     // Ink stains every fibre it reaches: the tone is in how much fixed there, not in how much of the
     // pixel it covers. The film colour is the stain over whatever was there, at full coverage.
-    const layered = this.pigment.layer(backing, this.mrgb(i), (dep * hide) / film.scatterLen);
+    const m = this.mrgb(i);
+    const layered = inkHueLock(
+      backing,
+      this.pigment.layer(backing, m, (dep * hide) / film.scatterLen),
+      m,
+    );
     P[i * 4] = layered[0];
     P[i * 4 + 1] = layered[1];
     P[i * 4 + 2] = layered[2];

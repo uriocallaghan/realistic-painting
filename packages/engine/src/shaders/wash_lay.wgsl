@@ -51,7 +51,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u, @builtin(local_invocation_ind
         let hOld = textureLoad(heightR, lp, 0).r;
         let phys = textureLoad(physR, lp, 0);
         let backing = mix(GROUND, paint.rgb, paint.a);
-        let layered = pig_layer(backing, st.ink.rgb, tl);
+        let layered = ink_hue_lock(backing, pig_layer(backing, st.ink.rgb, tl), st.ink.rgb);
         // The stain adds almost no height: no ridge at its edge, no contact shadow round it.
         let dh = st.f * WASH_RELIEF;
         let h = hOld + dh;

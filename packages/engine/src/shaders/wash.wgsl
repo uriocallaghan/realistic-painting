@@ -25,6 +25,7 @@ const WASH_HIDING: f32 = 0.1;
 const WASH_RELIEF: f32 = 0.02;
 const WASH_ABSORB_MIN: f32 = 0.55;
 const WASH_DRY_DENSE: f32 = 6.0;
+const WASH_HUE_LOCK: f32 = 0.85;
 
 struct WashUniforms {
   // canvas position and size of the snapshot window (texel (0,0) of the win textures)
@@ -70,4 +71,18 @@ fn ink_absorb(a: f32) -> f32 {
 fn granulation(hiding: f32, m: vec3f) -> f32 {
   let lum = 0.2126 * m.r + 0.7152 * m.g + 0.0722 * m.b;
   return clamp((hiding - 0.9) / 1.2, 0.0, 1.0) * smoothstep(0.02, 0.08, lum);
+}
+
+// stroke/wash.ts inkHueLock: a stain keeps the hue of the ink picked, it only goes paler or darker.
+fn ink_hue_lock(rb: vec3f, r: vec3f, m: vec3f) -> vec3f {
+  let lw = vec3f(0.2126, 0.7152, 0.0722);
+  let f = r / max(rb, vec3f(1e-3));
+  let y = max(dot(f, lw), 1e-4);
+  let c = f / y - 1.0;
+  let fm = m / max(rb, vec3f(1e-3));
+  let h = fm / max(dot(fm, lw), 1e-4) - 1.0;
+  let hl = length(h);
+  if (hl < 1e-3) { return r; }
+  let locked = max(y * (1.0 + h * min(length(c) / hl, 1.0)), vec3f(0.0));
+  return clamp(rb * mix(f, locked, WASH_HUE_LOCK), vec3f(0.0), vec3f(1.0));
 }

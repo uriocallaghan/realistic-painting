@@ -250,7 +250,7 @@ fn surface_color(c: vec2f) -> vec3f {
       if (wink > 0.0) {
         let m = clamp(wv.ink.rgb, vec3f(0.004), vec3f(0.996));
         let ks = (1.0 - m) * (1.0 - m) / (2.0 * m);
-        albedo = albedo * exp(-2.0 * ks * wink * wv.ink.w * WASH_HIDING / max(U.ground.w, 1e-3));
+        albedo = ink_hue_lock(albedo, albedo * exp(-2.0 * ks * wink * wv.ink.w * WASH_HIDING / max(U.ground.w, 1e-3)), m);
       }
       water = wv.w;
     }

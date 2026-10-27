@@ -71,6 +71,11 @@ export const WASH = {
   ABSORB_MIN: 0.55,
   /** A hair nearly out of ink lays ink this many times denser (the thick ink left round its core). */
   DRY_DENSE: 6,
+  /**
+   * How far a stain keeps the hue of the ink picked, 0..1. Kubelka–Munk alone turns a pale wash of a colour
+   * one hue and its dense strokes another; held here, ink only goes paler or darker. See inkHueLock.
+   */
+  HUE_LOCK: 0.85,
 } as const;
 
 /** How readily the ground takes up ink and water, from its absorbency (substrate g). */
@@ -86,6 +91,35 @@ export function inkAbsorb(a: number): number {
 export function inkStrength(water: number): number {
   const k = 1 - Math.min(1, Math.max(0, water));
   return k * k * k;
+}
+
+/**
+ * A stain over `backing` that laid `layered`, turned toward the hue of its `masstone`: the same lightness
+ * and chroma, the hue the ink has at full strength (WASH.HUE_LOCK of the way). Dense ink is left as it is;
+ * a pale wash no longer drifts to another hue.
+ */
+export function inkHueLock(
+  backing: readonly [number, number, number],
+  layered: readonly [number, number, number],
+  masstone: readonly [number, number, number],
+): [number, number, number] {
+  const lum = (c: readonly number[]) => 0.2126 * c[0]! + 0.7152 * c[1]! + 0.0722 * c[2]!;
+  const f = [0, 1, 2].map((k) => layered[k]! / Math.max(backing[k]!, 1e-3));
+  const y = Math.max(lum(f), 1e-4);
+  // The hue to keep: the filter the ink lays at full strength, its masstone over this backing.
+  const fm = [0, 1, 2].map((k) => masstone[k]! / Math.max(backing[k]!, 1e-3));
+  const ym = Math.max(lum(fm), 1e-4);
+  const c = f.map((v) => v / y - 1);
+  const h = fm.map((v) => v / ym - 1);
+  const hl = Math.hypot(h[0]!, h[1]!, h[2]!);
+  if (hl < 1e-3) return [layered[0], layered[1], layered[2]];
+  const g = Math.min(Math.hypot(c[0]!, c[1]!, c[2]!) / hl, 1);
+  const out = [0, 1, 2].map((k) => {
+    const locked = Math.max(y * (1 + h[k]! * g), 0);
+    const v = backing[k]! * (f[k]! + (locked - f[k]!) * WASH.HUE_LOCK);
+    return Math.min(1, Math.max(0, v));
+  });
+  return [out[0]!, out[1]!, out[2]!];
 }
 
 /** Water fraction of the liquid on an ink brush when the load does not say: a dense tone (nong mo). */
