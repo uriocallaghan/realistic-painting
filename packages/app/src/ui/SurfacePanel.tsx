@@ -2,7 +2,7 @@ import { useState } from 'react';
 import type { Engine } from '@linseed/engine';
 import type { StudioLight } from '@linseed/schema';
 import { DEFAULT_LIGHT } from '@linseed/schema';
-import { FormatSettings, GroundSettings, type CanvasFormat } from './CanvasSettings';
+import { GroundSettings } from './CanvasSettings';
 import { Icons } from './icons';
 import { LightDial } from './LightDial';
 import { Slider } from './Slider';
@@ -90,15 +90,10 @@ const deg = (v: number) => `${Math.round((v * 180) / Math.PI)}°`;
 /**
  * Canvas & light, one sheet: the studio lamp, the ground the painting is on
  * (scanned or generated texture, primer colour, imperfections), how the
- * paint's relief reads under the lamp, and the format of a new painting.
+ * paint's relief reads under the lamp. The format of a painting is chosen when
+ * it is created, from the menu.
  */
-export function SurfacePanel({
-  engine,
-  onNewCanvas,
-}: {
-  engine: Engine;
-  onNewCanvas: (f: CanvasFormat) => void;
-}) {
+export function SurfacePanel({ engine }: { engine: Engine }) {
   const [, tick] = useState(0);
   const [lastDepth, setLastDepth] = useState(1);
   const l = engine.light;
@@ -221,8 +216,6 @@ export function SurfacePanel({
           Reset light
         </button>
       </div>
-
-      <FormatSettings engine={engine} onNewCanvas={onNewCanvas} />
     </div>
   );
 }

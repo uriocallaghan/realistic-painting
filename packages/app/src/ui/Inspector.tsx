@@ -5,7 +5,6 @@ import type { InspectorKind } from './Dock';
 import { Icons } from './icons';
 import { Slider } from './Slider';
 import { SurfacePanel } from './SurfacePanel';
-import type { CanvasFormat } from './CanvasSettings';
 
 /** Where a pigment lives, for people: "Riso · 3". */
 function colourLabel(id: string): string {
@@ -29,7 +28,6 @@ export function Inspector(p: {
   setBrush: (f: (b: BrushState) => BrushState) => void;
   onMix: () => void;
   engine: Engine;
-  onNewCanvas: (f: CanvasFormat) => void;
   onClose: () => void;
 }) {
   const { kind, brush, setBrush, engine } = p;
@@ -120,7 +118,7 @@ export function Inspector(p: {
           </>
         )}
 
-        {kind === 'light' && <SurfacePanel engine={engine} onNewCanvas={p.onNewCanvas} />}
+        {kind === 'light' && <SurfacePanel engine={engine} />}
       </div>
     </div>
   );

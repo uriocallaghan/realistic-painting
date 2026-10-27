@@ -1,4 +1,3 @@
-import { useState } from 'react';
 import type { Engine } from '@linseed/engine';
 import type { CanvasSpec } from '@linseed/schema';
 import { DEFAULT_GROUND } from '@linseed/schema';
@@ -124,14 +123,6 @@ export const FORMATS: { id: string; name: string; ratio: number }[] = [
   { id: '9:16', name: '9:16', ratio: 9 / 16 },
 ];
 
-export interface CanvasFormat {
-  width: number;
-  height: number;
-  substratePreset: Substrate;
-  ground: string;
-  imperfections: number;
-}
-
 /**
  * The sheet itself: texture (scanned or generated), how much of it shows
  * through thin paint, primer colour and the marks of a hand-primed ground.
@@ -225,92 +216,6 @@ export function GroundSettings(p: {
         testId="imperfections"
       />
       <span className="hint">Gesso brush marks, thicker threads, uneven priming, specks.</span>
-    </div>
-  );
-}
-
-/** Aspect ratio and size: these need a new painting. */
-export function FormatSettings(p: { engine: Engine; onNewCanvas: (f: CanvasFormat) => void }) {
-  const { engine } = p;
-  const spec = engine.doc.canvas;
-  const long0 = Math.max(spec.width, spec.height);
-  const short0 = Math.min(spec.width, spec.height);
-  const [format, setFormat] = useState(
-    () =>
-      FORMATS.reduce((best, f) =>
-        Math.abs(f.ratio - short0 / long0) < Math.abs(best.ratio - short0 / long0) ? f : best,
-      ).id,
-  );
-  const [landscape, setLandscape] = useState(spec.width > spec.height);
-  const maxDim = engine.caps.limits.maxTextureDimension2D;
-  const sizes = [1536, 2048, 3072, 4096].filter((s) => s <= maxDim);
-  const [long, setLong] = useState(sizes.includes(long0) ? long0 : 2048);
-  const ratio = FORMATS.find((f) => f.id === format)!.ratio;
-  const short = Math.round((long * ratio) / 8) * 8;
-  const w = landscape ? long : short;
-  const h = landscape ? short : long;
-  const cm = (px: number) => ((px * spec.pxPitchUm) / 10000).toFixed(0);
-
-  return (
-    <div className="ground-settings">
-      <h4>Format</h4>
-      <div className="format-grid" role="radiogroup" aria-label="Aspect ratio">
-        {FORMATS.map((f) => {
-          const fw = landscape ? 26 : 26 * f.ratio;
-          const fh = landscape ? 26 * f.ratio : 26;
-          return (
-            <button
-              key={f.id}
-              className="format"
-              role="radio"
-              aria-checked={format === f.id}
-              aria-pressed={format === f.id}
-              aria-label={f.name}
-              title={f.name}
-              onClick={() => setFormat(f.id)}
-            >
-              <span className="shape" style={{ width: fw, height: fh }} />
-              <span>{f.id}</span>
-            </button>
-          );
-        })}
-      </div>
-      <div className="format-row">
-        <div className="segment">
-          <button aria-pressed={!landscape} onClick={() => setLandscape(false)}>
-            Portrait
-          </button>
-          <button aria-pressed={landscape} onClick={() => setLandscape(true)}>
-            Landscape
-          </button>
-        </div>
-        <div className="segment">
-          {sizes.map((s) => (
-            <button key={s} aria-pressed={long === s} onClick={() => setLong(s)}>
-              {s}
-            </button>
-          ))}
-        </div>
-      </div>
-      <p className="dims">
-        {w} × {h} px · {cm(w)} × {cm(h)} cm
-      </p>
-      <button
-        className="btn label wide-btn"
-        data-testid="new-canvas"
-        onClick={() =>
-          p.onNewCanvas({
-            width: w,
-            height: h,
-            substratePreset: spec.substratePreset,
-            ground: spec.ground,
-            imperfections: spec.imperfections,
-          })
-        }
-      >
-        New painting in this format
-      </button>
-      <span className="hint">This painting stays saved in Paintings.</span>
     </div>
   );
 }

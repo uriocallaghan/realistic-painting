@@ -28,7 +28,6 @@ import { ColourPicker } from './ColourPicker';
 import { SidePanel } from './SidePanel';
 import { GestureHint } from './GestureHint';
 import { useSheetGestures } from './useSheetGestures';
-import type { CanvasFormat } from './CanvasSettings';
 import { paintStroke, playScene, sceneById } from '../lab/scenes';
 
 export interface BrushState {
@@ -689,21 +688,6 @@ export function Studio({
     [engine, fitView, showToast],
   );
 
-  const onNewCanvas = useCallback(
-    async (f: CanvasFormat) => {
-      await engine.newDocument({
-        width: f.width,
-        height: f.height,
-        substratePreset: f.substratePreset,
-        ground: f.ground,
-        imperfections: f.imperfections,
-      });
-      fitView();
-      showToast(`New ${f.width} × ${f.height} canvas`);
-    },
-    [engine, fitView, showToast],
-  );
-
   const onDelete = useCallback(
     async (id: string) => {
       const wasCurrent = id === engine.doc.id;
@@ -880,7 +864,6 @@ export function Studio({
           setBrush={setBrush}
           onMix={() => setMix(true)}
           engine={engine}
-          onNewCanvas={onNewCanvas}
           onClose={() => setInspector(null)}
         />
       )}
