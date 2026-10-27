@@ -150,7 +150,7 @@ struct SheetGestures<Content: View>: View {
     .frame(maxWidth: .infinity, alignment: .top)
     .padding(.bottom, phone ? L.sab : 0)
     .frame(width: width)
-    .frame(maxHeight: maxHeight, alignment: .top)
+    .modifier(CapHeight(max: maxHeight))
     .frame(height: fixedH, alignment: .top)
     .clipShape(s)
     .background {
@@ -281,6 +281,34 @@ struct SheetGestures<Content: View>: View {
         withAnimation(Theme.springCurve(0.34)) { dragY = 0 }
       }
     }
+  }
+}
+
+/**
+ * CSS `max-height` with `height: auto`: as tall as the content, never taller than `max`. (`.frame(maxHeight:)`
+ * would grow to whatever the parent offers, stretching every sheet to its limit.)
+ */
+struct CapHeight: ViewModifier {
+  var max: CGFloat
+  func body(content: Content) -> some View { CapHeightLayout(max: max) { content } }
+}
+
+private struct CapHeightLayout: Layout {
+  var max: CGFloat
+
+  private func childProposal(_ p: ProposedViewSize) -> ProposedViewSize {
+    ProposedViewSize(width: p.width, height: Swift.min(p.height ?? max, max))
+  }
+
+  func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+    guard let child = subviews.first else { return .zero }
+    let s = child.sizeThatFits(childProposal(proposal))
+    return CGSize(width: s.width, height: Swift.min(s.height, max))
+  }
+
+  func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+    subviews.first?.place(
+      at: bounds.origin, anchor: .topLeading, proposal: ProposedViewSize(width: bounds.width, height: bounds.height))
   }
 }
 

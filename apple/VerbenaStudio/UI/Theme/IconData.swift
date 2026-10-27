@@ -39,6 +39,8 @@ enum IconName: String, CaseIterable {
   case portrait
   case landscape
   case mark
+  /** Native only: the gallery of works. */
+  case works
 }
 
 extension IconName {
@@ -71,6 +73,7 @@ extension IconName {
     case .close: return [.path("M7 7l10 10M17 7L7 17")]
     case .plus: return [.path("M12 6v12M6 12h12")]
     case .check: return [.path("M5 12.5l4.5 4.5L19 7.5")]
+    case .works: return [.rect(4, 4, 7, 7, rx: 1.5), .rect(13, 4, 7, 7, rx: 1.5), .rect(4, 13, 7, 7, rx: 1.5), .rect(13, 13, 7, 7, rx: 1.5)]
     case .newCanvas: return [.rect(4, 3.5, 16, 17, rx: 2), .path("M12 8.5v7M8.5 12h7")]
     case .rename: return [.path("M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16z"), .path("M13.5 6.5l4 4")]
     case .finger: return [.path("M9 12V5.5a1.75 1.75 0 0 1 3.5 0V11"), .path("M12.5 10.5a1.75 1.75 0 0 1 3.5 0v1a1.75 1.75 0 0 1 3.5 0V15a6 6 0 0 1-6 6h-1.2a6 6 0 0 1-4.9-2.6L4.6 15a1.8 1.8 0 0 1 2.8-2.2L9 14.5")]

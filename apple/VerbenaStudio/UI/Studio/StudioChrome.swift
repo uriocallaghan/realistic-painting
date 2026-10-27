@@ -319,7 +319,7 @@ struct StudioSheet<Header: View, Content: View>: View {
     }
     .padding(.bottom, phone && L.keyboard == 0 ? L.sab : 0)
     .frame(width: width)
-    .frame(maxHeight: maxHeight)
+    .modifier(CapHeight(max: maxHeight))
     .clipShape(shape)
     .background {
       if !peeking {

@@ -245,22 +245,26 @@ private struct SlotFace: View {
   var body: some View {
     let art = toolArt(b.id, 60 * mm, crop, true, loadOf(b.id))
     let shape = UnevenRoundedRectangle(topLeadingRadius: 16, topTrailingRadius: 16, style: .continuous)
-    ZStack(alignment: .topLeading) {
-      if on {
-        shape.fill(LinearGradient(
-          colors: [.white.opacity(0.16), .white.opacity(0.03)], startPoint: .top, endPoint: .bottom))
-        shape.strokeBorder(.white.opacity(0.2), lineWidth: 1)
+    // The slot takes the row's height; the drawing, taller than the box, hangs from the slot's top and is
+    // clipped at its bottom. (Let it size the slot and the row would centre it, cutting off the tools' tips.)
+    Color.clear
+      .background {
+        if on {
+          shape.fill(LinearGradient(
+            colors: [.white.opacity(0.16), .white.opacity(0.03)], startPoint: .top, endPoint: .bottom))
+          shape.strokeBorder(.white.opacity(0.2), lineWidth: 1)
+        }
       }
-      ArtImg(art: art, hex: art.mask != nil ? hex : nil)
-        .frame(width: 60 * mm, height: artHeight(60 * mm, crop))
-        .opacity(on || hover ? 1 : 0.82)
-        .offset(x: (slot - 60 * mm) / 2, y: FOOT - tipOf(b.id) * mm + (on ? -RISE : pressed ? -6 : 0))
-        .animation(Theme.springMed, value: on)
-        .animation(Theme.springMed, value: pressed)
-        .animation(Theme.fastEase, value: hover)
-    }
+      .overlay(alignment: .topLeading) {
+        ArtImg(art: art, hex: art.mask != nil ? hex : nil)
+          .frame(width: 60 * mm, height: artHeight(60 * mm, crop))
+          .opacity(on || hover ? 1 : 0.82)
+          .offset(x: (slot - 60 * mm) / 2, y: FOOT - tipOf(b.id) * mm + (on ? -RISE : pressed ? -6 : 0))
+          .animation(Theme.springMed, value: on)
+          .animation(Theme.springMed, value: pressed)
+          .animation(Theme.fastEase, value: hover)
+      }
     .frame(width: slot)
-    .frame(maxHeight: .infinity, alignment: .top)
     .clipShape(Rectangle())
     .contentShape(Rectangle())
     .onHover { hover = $0 }

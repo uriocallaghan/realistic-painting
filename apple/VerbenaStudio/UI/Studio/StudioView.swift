@@ -117,21 +117,13 @@ struct StudioView: View {
           persistence: m.persistence,
           fingerPaints: m.fingerPaints,
           setFingerPaints: { m.setFingerPaints($0) },
-          lab: m.lab,
-          toggleLab: { m.toggleLab() },
           mousePressure: m.mousePressure,
           setMousePressure: { m.setMousePressure($0) },
-          onDiagnostics: {
-            m.menuOpen = false
-            m.diagOpen = true
-          },
           onGestures: {
             m.menuOpen = false
             m.hint = true
           },
           onNew: { m.onNew($0) },
-          onOpen: { m.onOpen($0) },
-          onDelete: { await m.onDelete($0) },
           onRename: { m.engine.setTitle($0) },
           onClose: { m.menuOpen = false },
           startNew: m.menuNew,
