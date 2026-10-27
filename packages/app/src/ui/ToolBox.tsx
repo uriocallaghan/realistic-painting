@@ -268,8 +268,8 @@ export function useDockRect() {
 /**
  * The tool picker: every tool stands in a box behind the dock like pencils in a case, working end up, all the
  * cases (oil, pencils, oil pastel, ink) end to end in one row, a hairline between compartments. The one in hand
- * rises out of its slot and its name floats above it. The capsules along the top follow the row as it scrolls,
- * and a tap on one brings its case into view.
+ * rises out of its slot and its name floats over the middle of the box. The capsules along the top follow the row
+ * as it scrolls, and a tap on one brings its case into view.
  */
 export function ToolBox(p: {
   brushId: string;
@@ -282,7 +282,6 @@ export function ToolBox(p: {
   const dock = useDockRect();
   const picked = useRef<HTMLButtonElement>(null);
   const row = useRef<HTMLDivElement>(null);
-  const pill = useRef<HTMLDivElement>(null);
   const ready = dock !== null;
   const cur = BRUSHES.find((b) => b.id === p.brushId) ?? BRUSHES[0]!;
   // The case in view, lit in the capsules; it opens on the case of the tool in hand.
@@ -297,14 +296,10 @@ export function ToolBox(p: {
   const layout = dock ? boxLayout(dock) : null;
   const curX = layout?.at.get(cur.id) ?? 0;
 
-  /** The pill follows the tool in hand along the row, kept over the box; the capsules follow the cases. */
+  /** The capsules follow the cases as the row scrolls. */
   const follow = () => {
     const el = row.current;
-    if (!el || !layout || !dock) return;
-    const w = pill.current?.offsetWidth ?? 0;
-    const x = Math.min(dock.width - w / 2 - 4, Math.max(w / 2 + 4, curX - el.scrollLeft));
-    if (pill.current) pill.current.style.left = `${x}px`;
-    if (performance.now() < tapped.current) return;
+    if (!el || !layout || performance.now() < tapped.current) return;
     // A probe that runs from the row's left edge to its right edge as it scrolls from start to end, so the
     // first case lights at the start and the last at the end.
     const max = el.scrollWidth - el.clientWidth;
@@ -321,7 +316,6 @@ export function ToolBox(p: {
     if (el) el.scrollLeft = curX - el.clientWidth / 2;
     follow();
   }, [ready]); // eslint-disable-line react-hooks/exhaustive-deps
-  useLayoutEffect(follow, [cur.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!dock || !layout) return null;
   const { slot, mm, shown: standUp, height, crop } = layout;
@@ -397,7 +391,6 @@ export function ToolBox(p: {
         ))}
       </div>
       <div
-        ref={pill}
         className="toolpill glass"
         aria-live="polite"
         style={{ left: dock.width / 2, top: -PILL_H - 10 }}
