@@ -10,7 +10,7 @@ import {
   withEdits,
 } from '@linseed/engine';
 import type { PaletteEdits } from '@linseed/engine';
-import { pigmentHex } from '@linseed/engine';
+import { pigmentById, pigmentHex } from '@linseed/engine';
 import type { BrushLoad } from '@linseed/schema';
 import { PointerCapture } from '../input/PointerCapture';
 import { TopBar } from './TopBar';
@@ -134,6 +134,10 @@ export function Studio({
   const palette = useMemo(
     () => withEdits(paletteById(paletteId), edits[paletteId]),
     [paletteId, edits],
+  );
+  /** The colour on the brush, as the palette shows it: the tool box draws it on the tools. */
+  const loadedHex = pigmentHex(
+    palette.pigments.find((x) => x.id === brush.load.primary) ?? pigmentById(brush.load.primary),
   );
   /** Slot of the active palette open in the colour picker. */
   const [editing, setEditing] = useState<number | null>(null);
@@ -823,12 +827,18 @@ export function Studio({
       )}
       <Rail brush={brush} preset={preset} setBrush={setBrush} zoom={engine.view.scale / dprNow} />
       {inspector === 'brush' && (
-        <ToolBox brushId={brush.brushId} onPick={pickTool} onClose={() => setInspector(null)} />
+        <ToolBox
+          brushId={brush.brushId}
+          hex={loadedHex}
+          onPick={pickTool}
+          onClose={() => setInspector(null)}
+        />
       )}
       <Dock
         brush={brush}
         preset={preset}
         palette={palette}
+        loadedHex={loadedHex}
         active={inspector}
         mix={mix}
         onPick={(k) => {

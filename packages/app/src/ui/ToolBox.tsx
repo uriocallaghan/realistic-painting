@@ -1,43 +1,112 @@
 import { Fragment, memo, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { BrushCollection, BrushPreset } from '@linseed/engine';
 import { BRUSHES, COLLECTIONS } from '@linseed/engine';
-import { artHeight, toolArt, useToolArt } from './toolArt';
+import { artHeight, toolArt, useToolArt, type Tint } from './toolArt';
 
 /**
  * Where each tool's drawing sits in its 60 × 300 mm frame (working end up): `tip` is where the drawing starts,
  * `end` where its head and ferrule end, `w` its widest part, all in mm. The drawings are radiographs, in
  * `public/tools/`.
  */
-const ART: Record<string, { tip: number; end: number; w: number; trait: string }> = {
-  'hog-flat': { tip: 14.2, end: 82, w: 15.4, trait: 'Ridged, loaded strokes' },
-  'hog-bright': { tip: 36.2, end: 82, w: 16, trait: 'Thick dabs, clean edge' },
-  filbert: { tip: 19.2, end: 82, w: 14.6, trait: 'Tapered, blended edges' },
-  round: { tip: 24.2, end: 82, w: 11, trait: 'Thin to thick with pressure' },
-  fan: { tip: 18.2, end: 82, w: 46, trait: 'Fine parallel marks' },
-  'sable-flat': { tip: 28.2, end: 82, w: 11.4, trait: 'Smooth films and glazes' },
-  'palette-knife': { tip: 19, end: 128, w: 18.6, trait: 'Spreads thick, scrapes back' },
-  'dry-brush': { tip: 18.8, end: 82, w: 21, trait: 'Scumbles over the weave' },
-  rigger: { tip: 3.2, end: 82, w: 6.4, trait: 'Long, fine lines' },
+const ART: Record<
+  string,
+  { tip: number; end: number; w: number; trait: string; load?: [number, number, boolean?] }
+> = {
+  'hog-flat': { tip: 14.2, end: 82, w: 15.4, trait: 'Ridged, loaded strokes', load: [14, 43] },
+  'hog-bright': { tip: 36.2, end: 82, w: 16, trait: 'Thick dabs, clean edge', load: [36, 48] },
+  filbert: { tip: 19.2, end: 82, w: 14.6, trait: 'Tapered, blended edges', load: [19, 44] },
+  round: { tip: 24.2, end: 82, w: 11, trait: 'Thin to thick with pressure', load: [24, 50] },
+  fan: { tip: 18.2, end: 82, w: 46, trait: 'Fine parallel marks', load: [18, 48] },
+  'sable-flat': { tip: 28.2, end: 82, w: 11.4, trait: 'Smooth films and glazes', load: [28, 49] },
+  'palette-knife': {
+    tip: 19,
+    end: 128,
+    w: 18.6,
+    trait: 'Spreads thick, scrapes back',
+    load: [19, 70],
+  },
+  'dry-brush': { tip: 18.8, end: 82, w: 21, trait: 'Scumbles over the weave', load: [18, 43] },
+  rigger: { tip: 3.2, end: 82, w: 6.4, trait: 'Long, fine lines', load: [3, 52] },
   blender: { tip: 22.2, end: 82, w: 21, trait: 'Softens, adds no paint' },
   rag: { tip: 9, end: 96, w: 51.5, trait: 'Wipes back to the canvas' },
-  'pencil-2h': { tip: 18.5, end: 70, w: 7.2, trait: 'Light, crisp lines' },
-  'pencil-hb': { tip: 21.5, end: 70, w: 7.2, trait: 'Sketching and hatching' },
-  'pencil-6b': { tip: 25, end: 70, w: 7.2, trait: 'Dark, soft, grainy' },
-  'charcoal-pencil': { tip: 25.5, end: 70, w: 7.2, trait: 'Velvet-matte blacks' },
-  'colour-pencil': { tip: 23.8, end: 70, w: 7.2, trait: 'Waxy layers of colour' },
-  'graphite-stick': { tip: 18, end: 70, w: 9.5, trait: 'Broad tone on the weave' },
-  'oil-pastel': { tip: 20, end: 86, w: 11.6, trait: 'Creamy, catches the grain' },
-  'soft-oil-pastel': { tip: 24, end: 82, w: 13.6, trait: 'Buttery, buries the grain' },
-  'pastel-side': { tip: 18.4, end: 53.6, w: 11, trait: 'Wide, skipping passes' },
-  'wax-crayon': { tip: 16, end: 70, w: 8.6, trait: 'Thin, waxy, grainy' },
-  'oil-bar': { tip: 18, end: 80, w: 17.6, trait: 'Wet impasto in a stick' },
+  'pencil-2h': { tip: 18.5, end: 70, w: 7.2, trait: 'Light, crisp lines', load: [18.5, 26, true] },
+  'pencil-hb': {
+    tip: 21.5,
+    end: 70,
+    w: 7.2,
+    trait: 'Sketching and hatching',
+    load: [21.5, 28, true],
+  },
+  'pencil-6b': { tip: 25, end: 70, w: 7.2, trait: 'Dark, soft, grainy', load: [25, 31, true] },
+  'charcoal-pencil': {
+    tip: 25.5,
+    end: 70,
+    w: 7.2,
+    trait: 'Velvet-matte blacks',
+    load: [25.5, 31, true],
+  },
+  'colour-pencil': {
+    tip: 23.8,
+    end: 70,
+    w: 7.2,
+    trait: 'Waxy layers of colour',
+    load: [23.8, 30, true],
+  },
+  'graphite-stick': {
+    tip: 18,
+    end: 70,
+    w: 9.5,
+    trait: 'Broad tone on the weave',
+    load: [18, 40, true],
+  },
+  'oil-pastel': {
+    tip: 20,
+    end: 86,
+    w: 11.6,
+    trait: 'Creamy, catches the grain',
+    load: [20, 36, true],
+  },
+  'soft-oil-pastel': {
+    tip: 24,
+    end: 82,
+    w: 13.6,
+    trait: 'Buttery, buries the grain',
+    load: [24, 39, true],
+  },
+  'pastel-side': {
+    tip: 18.4,
+    end: 53.6,
+    w: 11,
+    trait: 'Wide, skipping passes',
+    load: [18.4, 53, true],
+  },
+  'wax-crayon': { tip: 16, end: 70, w: 8.6, trait: 'Thin, waxy, grainy', load: [16, 30, true] },
+  'oil-bar': { tip: 18, end: 80, w: 17.6, trait: 'Wet impasto in a stick', load: [18, 41, true] },
   'colour-shaper': { tip: 22, end: 82, w: 7.2, trait: 'Smudges, adds no colour' },
-  'lanzhu-brush': { tip: 12, end: 58, w: 9, trait: 'Leaves and stems: press, lift, turn' },
-  'goat-brush': { tip: 9, end: 70, w: 15, trait: 'Wet, full strokes that bloom' },
-  'leaf-vein-brush': { tip: 10, end: 50, w: 5.6, trait: 'Long, fine, even lines' },
-  'mountain-horse-brush': { tip: 14, end: 62, w: 11, trait: 'Texture strokes, flying white' },
-  paibi: { tip: 18, end: 72, w: 36.4, trait: 'Broad washes, skies and mist' },
+  'lanzhu-brush': {
+    tip: 12,
+    end: 58,
+    w: 9,
+    trait: 'Leaves and stems: press, lift, turn',
+    load: [12, 46],
+  },
+  'goat-brush': { tip: 9, end: 70, w: 15, trait: 'Wet, full strokes that bloom', load: [9, 59] },
+  'leaf-vein-brush': { tip: 10, end: 50, w: 5.6, trait: 'Long, fine, even lines', load: [10, 38] },
+  'mountain-horse-brush': {
+    tip: 14,
+    end: 62,
+    w: 11,
+    trait: 'Texture strokes, flying white',
+    load: [14, 50],
+  },
+  paibi: { tip: 18, end: 72, w: 36.4, trait: 'Broad washes, skies and mist', load: [18, 56] },
   'water-brush': { tip: 12, end: 60, w: 10, trait: 'Spreads and softens wet ink' },
+};
+
+/** The loaded colour on the part of a tool that holds it; tools that only move paint stay bare. */
+const tintOf = (id: string, hex: string | undefined): Tint | undefined => {
+  const l = ART[id]?.load;
+  return l && hex ? { hex, from: l[0], to: l[1], solid: l[2] } : undefined;
 };
 
 /** Where a tool's drawing starts in its frame, in mm: the box lines the tools up by their tips. */
@@ -52,13 +121,13 @@ function iconLayout(id: string) {
   return { s, left, crop };
 }
 
-export function ToolIcon({ id }: { id: string }) {
+export function ToolIcon({ id, hex }: { id: string; hex?: string }) {
   useToolArt();
   const { s, left, crop } = iconLayout(id);
   return (
     <img
       className="toolicon"
-      src={toolArt(id, 60 * s, crop, true)}
+      src={toolArt(id, 60 * s, crop, true, tintOf(id, hex))}
       alt=""
       draggable={false}
       style={{ left, top: 26 + 30 * s, width: 60 * s, height: artHeight(60 * s, crop) }}
@@ -117,7 +186,7 @@ function boxLayout(dock: DOMRect) {
  * Draws every tool's bitmap for the box ahead of time, while nothing else is happening, so the box opens on
  * finished pictures. The tool in hand comes first.
  */
-export function usePrewarmTools(brushId: string) {
+export function usePrewarmTools(brushId: string, hex?: string) {
   const dock = useDockRect();
   useEffect(() => {
     if (!dock) return;
@@ -127,13 +196,13 @@ export function usePrewarmTools(brushId: string) {
       // Outwards from the tool in hand along the row: the ones beside it are seen first.
       const near = ORDER.map((b, i) => ({ b, d: Math.abs(i - cur) })).sort((x, y) => x.d - y.d);
       for (const { b } of near) {
-        toolArt(b.id, 60 * mm, crop + tipOf(b.id));
+        toolArt(b.id, 60 * mm, crop + tipOf(b.id), false, tintOf(b.id, hex));
         const icon = iconLayout(b.id);
-        toolArt(b.id, 60 * icon.s, icon.crop);
+        toolArt(b.id, 60 * icon.s, icon.crop, false, tintOf(b.id, hex));
       }
     }, 400);
     return () => window.clearTimeout(id);
-  }, [dock?.width, dock?.height]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [dock?.width, dock?.height, hex]); // eslint-disable-line react-hooks/exhaustive-deps
 }
 
 /** One tool in its slot. Only the slots whose tool is picked or put down re-render. */
@@ -202,7 +271,13 @@ export function useDockRect() {
  * rises out of its slot and its name floats above it. The capsules along the top follow the row as it scrolls,
  * and a tap on one brings its case into view.
  */
-export function ToolBox(p: { brushId: string; onPick: (id: string) => void; onClose: () => void }) {
+export function ToolBox(p: {
+  brushId: string;
+  /** The colour loaded on the brush, shown on every tool that would carry it. */
+  hex?: string;
+  onPick: (id: string) => void;
+  onClose: () => void;
+}) {
   useToolArt();
   const dock = useDockRect();
   const picked = useRef<HTMLButtonElement>(null);
@@ -311,7 +386,7 @@ export function ToolBox(p: { brushId: string; onPick: (id: string) => void; onCl
                     slot={slot}
                     mm={mm}
                     crop={crop + tipOf(b.id)}
-                    src={toolArt(b.id, 60 * mm, crop + tipOf(b.id), true)}
+                    src={toolArt(b.id, 60 * mm, crop + tipOf(b.id), true, tintOf(b.id, p.hex))}
                     onTap={onTap}
                     innerRef={on ? picked : undefined}
                   />

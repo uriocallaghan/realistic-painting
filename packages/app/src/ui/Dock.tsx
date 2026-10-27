@@ -68,6 +68,8 @@ export function Dock(p: {
   brush: BrushState;
   preset: BrushPreset;
   palette: Palette;
+  /** The colour on the brush, drawn on the tool in the button. */
+  loadedHex: string;
   active: InspectorKind | null;
   mix: boolean;
   onPick: (k: InspectorKind) => void;
@@ -77,7 +79,7 @@ export function Dock(p: {
   onMix: () => void;
 }) {
   const { brush, palette } = p;
-  usePrewarmTools(p.preset.id);
+  usePrewarmTools(p.preset.id, p.loadedHex);
   const hasSecond = brush.load.secondary !== null;
   const roleOf = (id: string) =>
     brush.load.primary === id ? 'primary' : brush.load.secondary === id ? 'secondary' : null;
@@ -135,7 +137,7 @@ export function Dock(p: {
         title={p.preset.name}
         data-testid="brush-tool"
       >
-        <ToolIcon id={p.preset.id} />
+        <ToolIcon id={p.preset.id} hex={p.loadedHex} />
       </button>
       <div className="sep" />
       <div className="colours" data-inactive={!p.preset.loadsPaint}>

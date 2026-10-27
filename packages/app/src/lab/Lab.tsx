@@ -63,7 +63,7 @@ export function Lab(p: {
     void engine.probe(cx, cy).then((r) => {
       if (!r) return setProbe('outside canvas');
       setProbe(
-        `(${cx.toFixed(0)}, ${cy.toFixed(0)}) h ${r.height.toFixed(1)} µm · wet ${r.wet.toFixed(2)} · visc ${r.viscosity.toFixed(2)} · rough ${r.roughness.toFixed(2)} · cov ${r.coverage.toFixed(2)} · rgb ${r.rgb.map((c) => c.toFixed(3)).join(' ')}`,
+        `(${cx.toFixed(0)}, ${cy.toFixed(0)}) h ${r.height.toFixed(1)} µm · wet ${r.wet.toFixed(2)} · binder ${r.binder.toFixed(2)} · rough ${r.roughness.toFixed(2)} · cov ${r.coverage.toFixed(2)} · rgb ${r.rgb.map((c) => c.toFixed(3)).join(' ')}`,
       );
     });
   }, [engine, p.probeAt]);
