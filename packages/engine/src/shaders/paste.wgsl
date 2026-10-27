@@ -30,10 +30,6 @@ const YIELD_UM: f32 = 45.0;
 const SLUMP: f32 = 0.7;
 const YIELD_RING: f32 = 7.0;
 
-fn plastic(wet: f32) -> f32 {
-  return clamp(wet * 2.5, 0.0, 1.0);
-}
-
 // Wet-weighted height of the surface along a line through lp. Dry paint does
 // not move, so it neither gives nor takes; the result falls back to h where
 // nothing is wet. Heights are of the whole film, so fresh paste over a dry,
@@ -124,5 +120,5 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
   let wet = clamp((hNew - hDry) / max(hNew, 1e-4), 0.0, 1.0);
   if (!(hNew == hNew) || !(wet == wet)) { return; }
   textureStore(heightW, p, vec4f(hNew, 0.0, 0.0, 0.0));
-  textureStore(physW, p, vec4f(wet, mix(0.92, 0.28, wet), phys.z, phys.w));
+  textureStore(physW, p, vec4f(wet, phys.y, phys.z, phys.w));
 }

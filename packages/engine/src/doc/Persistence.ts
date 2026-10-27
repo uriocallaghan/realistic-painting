@@ -38,6 +38,18 @@ interface TileRow {
   compressed: boolean;
   lens: [number, number, number];
   blob: ArrayBuffer;
+  /**
+   * What phys.y holds: absent on rows written when it was the film's viscosity (a function of its wetness),
+   * 'binder' since it records what binds the film (stroke/media.ts).
+   */
+  physY?: 'binder';
+}
+
+/** Rows written before the binder: their phys.y was viscosity. Every such film was oil paint (binder 0). */
+function migratePhysY(phys: ArrayBuffer): ArrayBuffer {
+  const half = new Uint16Array(phys);
+  for (let i = 1; i < half.length; i += 4) half[i] = 0;
+  return phys;
 }
 
 interface StrokeRow {
@@ -228,6 +240,7 @@ export class Persistence {
         compressed,
         lens: [t.paint.byteLength, t.height.byteLength, t.phys.byteLength],
         blob: data,
+        physY: 'binder',
       });
     }
     try {
@@ -255,7 +268,10 @@ export class Persistence {
           h: r.h,
           paint: buf.slice(0, lp),
           height: buf.slice(lp, lp + lh),
-          phys: buf.slice(lp + lh, lp + lh + lq),
+          phys:
+            r.physY === 'binder'
+              ? buf.slice(lp + lh, lp + lh + lq)
+              : migratePhysY(buf.slice(lp + lh, lp + lh + lq)),
         });
       } catch (err) {
         console.warn('[linseed] skipping unreadable tile', r.key, err);

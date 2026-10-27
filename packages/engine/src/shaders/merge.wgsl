@@ -56,8 +56,9 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
   let wet = clamp((qb.x * hb + qt.x * ht) / hs, 0.0, 1.0);
   let rough = mix(qb.z, qt.z, at);
   let hiding = select(qt.w, (qb.w * hb + qt.w * ht) / hs, h > 1e-3);
+  let binder = select(qt.y, clamp((qb.y * hb + qt.y * ht) / hs, -1.0, 1.0), h > 1e-3);
 
   textureStore(outPaint, p, vec4f(max(rgb, vec3f(0.0)), cov));
   textureStore(outHeight, p, vec4f(h, 0.0, 0.0, 0.0));
-  textureStore(outPhys, p, vec4f(wet, mix(0.92, 0.28, wet), rough, hiding));
+  textureStore(outPhys, p, vec4f(wet, binder, rough, hiding));
 }

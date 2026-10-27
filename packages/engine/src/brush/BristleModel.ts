@@ -33,6 +33,7 @@ import type { PigmentMath as PigmentModel, RGB } from '../pigment/PigmentMath';
 import { pigmentById } from '../pigment/palettes';
 import { clamp, mulberry32 } from '../util/random';
 import { DEFAULT_INK_WATER } from '../stroke/wash';
+import { FILM_HOLD_UM } from '../stroke/media';
 
 export interface Substep {
   x: number;
@@ -482,6 +483,13 @@ export interface CanvasSample {
    * overlap. A deposit over it is the film this hair lays (the thickness it rides at).
    */
   spread?: number;
+  /**
+   * How wet the film at the sample looks to a hair lifting it (media.ts liftWet): loose dust smudges off as if
+   * it were wet. Defaults to `wet`.
+   */
+  liftWet?: number;
+  /** Film under the hair it cannot lift, µm (media.ts filmHold of the binder there). Defaults to FILM_HOLD_UM. */
+  hold?: number;
   /** Paint under the hair (the film it scrapes): colour, wetness and hiding. Defaults to the sample's. */
   under?: { pigment: [number, number, number]; wet: number; hiding: number };
 }
@@ -519,7 +527,7 @@ export function stepLoad(
     state.load -= dm;
   }
   const free = Math.max(0, tipCap * TIP_OVERFILL - state.tipMass);
-  const wetHeight = canvas.height * canvas.wet;
+  const wetHeight = canvas.height * (canvas.liftWet ?? canvas.wet);
   const fill = Math.min(1, Math.max(0, state.tipMass / tipCap));
   // A loaded tip rides on the wet film that was already there: it lays less
   // of its own paint and scrapes up what stands proud of its path, so a
@@ -531,7 +539,10 @@ export function stepLoad(
   const gap = under / (RIDE_K * own + RIDE_MIN_UM);
   const ride = gap / (1 + gap);
   // The hair lifts paint where it is; the wet film ahead only sets what it meets next.
-  const lift = Math.max(0, Math.min(wetHeight, canvas.hereFilm ?? wetHeight) - FILM_HOLD_UM);
+  const lift = Math.max(
+    0,
+    Math.min(wetHeight, canvas.hereFilm ?? wetHeight) - (canvas.hold ?? FILM_HOLD_UM),
+  );
   const lifted = preset.pickupRate * (1 + 2 * (1 - fill)) * lift * f * ds;
   // Only paint the tip carries can hold it up: an empty brush (blender, rag)
   // sinks into the film and lifts it the ordinary way.
@@ -580,9 +591,10 @@ export const RIDE_MIN_UM = 4;
 export const SCRAPE_RATE = 0.75;
 /**
  * Film the hairs cannot lift: paint held in the canvas tooth, µm. A clean brush or a rag drags wet paint
- * around and wipes it thin, but always leaves a stain, never bare canvas.
+ * around and wipes it thin, but always leaves a stain, never bare canvas. Loose dust is barely held
+ * (media.ts filmHold).
  */
-export const FILM_HOLD_UM = 10;
+export { FILM_HOLD_UM };
 
 /** Integral of the contact kernel over a footprint of radius r (matches splat_norm in common.wgsl). */
 export function splatArea(r: number): number {

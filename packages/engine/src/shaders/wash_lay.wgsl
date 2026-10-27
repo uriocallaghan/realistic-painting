@@ -61,7 +61,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u, @builtin(local_invocation_ind
         let finish = mix(phys.z, mix(0.88, 0.5, smoothstep(0.3, 3.0, st.f)), dh / h);
         textureStore(paintW, p, vec4f(layered, 1.0));
         textureStore(heightW, p, vec4f(h, 0.0, 0.0, 0.0));
-        textureStore(physW, p, vec4f(wet, mix(0.92, 0.28, wet), finish, (filmHiding * hOld + hide * dh) / h));
+        textureStore(physW, p, vec4f(wet, phys.y * (hOld / h), finish, (filmHiding * hOld + hide * dh) / h));
         st.f = 0.0;
       } else if (dry) {
         // A trace laid at half-float resolution would only add a grey rim.

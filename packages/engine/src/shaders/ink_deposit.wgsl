@@ -3,7 +3,9 @@
 // Ink brushes, instead of deposit.wgsl: every hair touching a pixel lays ink
 // and water into the wash (water texture) rather than a film. A hair running
 // dry only touches the high fibres (flying white), with the same gate as the
-// dry brush in deposit.wgsl. CpuPipeline.inkDeposit mirrors it.
+// dry brush in deposit.wgsl. Wet hairs hardly wet a film that sheds water
+// (wax, oil): most of the liquid stays on the brush there (wax resist).
+// CpuPipeline.inkDeposit mirrors it.
 
 @group(0) @binding(0) var<uniform> U: FrameUniforms;
 // snapshot of the wash over the batch rect (window coordinates)
@@ -15,6 +17,12 @@
 @group(0) @binding(6) var<storage, read> cellStart: array<u32>;
 @group(0) @binding(7) var<storage, read> cellCount: array<u32>;
 @group(0) @binding(8) var<storage, read> cellItems: array<u32>;
+// the film of the active layer (canvas coordinates)
+@group(0) @binding(9) var filmHeight: texture_2d<f32>;
+@group(0) @binding(10) var filmPhys: texture_2d<f32>;
+
+// Share of the liquid a hair would lay that a fully water-shedding film refuses.
+const INK_SHED: f32 = 0.85;
 
 @compute @workgroup_size(8, 8, 1)
 fn main(@builtin(global_invocation_id) gid: vec3u) {
@@ -32,6 +40,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
 
   var st = wash_unpack(textureLoad(waterR, lp, 0));
   let relief = textureLoad(substrateTex, p, 0).r;
+  let take = 1.0 - INK_SHED * water_resist(textureLoad(filmHeight, p, 0).r, textureLoad(filmPhys, p, 0).y);
   let pc = vec2f(p) + 0.5;
   var touched = false;
   for (var k = start; k < start + count; k = k + 1u) {
@@ -47,7 +56,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     let thr = 1.0 - 1.6 * o1.w;
     let band = 0.25 + 0.08 * max(r - 1.0, 0.0);
     let gate = smoothstep(thr - band, thr + band, relief);
-    let liquid = o0.w * splat_kernel(t) / splat_norm(r) * gate;
+    let liquid = o0.w * splat_kernel(t) / splat_norm(r) * gate * take;
     if (liquid <= 0.0) { continue; }
     touched = true;
     // o1.y is the hair's water fraction, o1.z the hiding of what it carries. A hair

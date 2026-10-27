@@ -5,7 +5,7 @@
  * simulation reads and writes only the active layer, `activeSlot`):
  *   paint     rgba16float  linear reflectance RGB of the paint film, A = coverage
  *   height    r32float     paint thickness in µm
- *   phys      rgba16float  wetness, viscosity, roughness, hiding power of the film
+ *   phys      rgba16float  wetness, binder (stroke/media.ts), roughness, hiding power of the film
  *   substrate rgba8unorm   relief, absorbency, tone, fibre connectivity (static, seeded)
  *   shade     rgba16float  normal.xy, ambient occlusion (derived, dirty-region updates)
  *

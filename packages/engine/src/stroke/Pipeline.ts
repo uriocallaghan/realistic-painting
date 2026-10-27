@@ -24,7 +24,7 @@ import type { CanvasState } from '../canvas/CanvasState';
 import { SUBSTRATE_INDEX, SUBSTRATE_PRESETS } from '../canvas/CanvasState';
 import type { Rect } from '../canvas/Rect';
 import { clampRect, expandRect, intersectRect, unionRect } from '../canvas/Rect';
-import { brushCapacity, type BrushPreset } from '../brush/presets';
+import { brushCapacity, toolBinder, type BrushPreset } from '../brush/presets';
 import { SPLAT_FLOATS, contactOverlap, splatBristle } from '../brush/BristleModel';
 import type { SimParams } from './SimParams';
 import { WASH } from './wash';
@@ -295,6 +295,7 @@ export class Pipeline {
         { binding: 10, kind: 'storage-read' },
         { binding: 11, kind: 'storage-read' },
         { binding: 12, kind: 'storage-read' },
+        { binding: 13, kind: 'texture', format: 'r32float' },
       ],
     });
     this.pDisplace = b.createComputePipeline({
@@ -399,6 +400,8 @@ export class Pipeline {
         { binding: 6, kind: 'storage-read' },
         { binding: 7, kind: 'storage-read' },
         { binding: 8, kind: 'storage-read' },
+        { binding: 9, kind: 'texture', format: 'r32float' },
+        { binding: 10, kind: 'texture', format: 'rgba16float' },
       ],
     });
     this.pWashStep = b.createComputePipeline({
@@ -410,6 +413,8 @@ export class Pipeline {
         { binding: 1, kind: 'texture', format: 'rgba32uint' },
         { binding: 2, kind: 'texture', format: 'rgba8unorm' },
         { binding: 3, kind: 'storage-texture-write', format: 'rgba32uint' },
+        { binding: 4, kind: 'texture', format: 'r32float' },
+        { binding: 5, kind: 'texture', format: 'rgba16float' },
       ],
     });
     this.pWashLay = b.createComputePipeline({
@@ -473,6 +478,7 @@ export class Pipeline {
       { binding: 10, buffer: this.cellStart },
       { binding: 11, buffer: this.cellCount },
       { binding: 12, buffer: this.cellItems },
+      { binding: 13, texture: c.strokeBase },
     ]);
     this.bgDisplace = b.createBindGroup('bg-displace', this.pDisplace, [
       { binding: 0, buffer: this.uniform },
@@ -533,6 +539,9 @@ export class Pipeline {
       { binding: 6, buffer: this.cellStart },
       { binding: 7, buffer: this.cellCount },
       { binding: 8, buffer: this.cellItems },
+      // The film the hairs meet: wax and oil shed the water (common.wgsl water_resist).
+      { binding: 9, texture: c.height_, layer: a },
+      { binding: 10, texture: c.phys, layer: a },
     ]);
     for (const set of this.washSets.values()) set.u.destroy();
     this.washSets.clear();
@@ -580,8 +589,8 @@ export class Pipeline {
       brush?.tooth ?? 0,
       brush?.hidingGain ?? 1,
       brush?.press ?? 0,
-      0,
-      0,
+      brush ? toolBinder(brush) : 0,
+      brush?.hardness ?? 0,
     ]);
     this.backend.writeBuffer(this.uniform, 0, new Uint8Array(this.uniformData));
   }
@@ -763,7 +772,10 @@ export class Pipeline {
       rec.compute(this.pBristle, this.bgBristle, Math.ceil(nb / 64), 1, 1, 'bristle_load');
       rec.compute(this.pInkDeposit, this.bgInkDeposit, wx, wy, 1, 'ink_deposit');
       const inkTimings = rec.submit();
-      this.washReach = unionRect(this.washReach, clampRect(expandRect(rect, WASH.REACH), c.width, c.height));
+      this.washReach = unionRect(
+        this.washReach,
+        clampRect(expandRect(rect, WASH.REACH), c.width, c.height),
+      );
       const room = intersectRect(expandRect(rect, WASH_ROOM), this.washReach)!;
       this.washBox = unionRect(this.washBox, room);
       if (this.washProbe) this.washProbe.fresh = unionRect(this.washProbe.fresh, room);
@@ -882,10 +894,18 @@ export class Pipeline {
     beforeSim?.(rec, box);
     const wx = Math.ceil(box.w / 16),
       wy = Math.ceil(box.h / 16);
-    for (let s = 0; s < steps; s++) rec.compute(this.pWashStep, step.bg[s % 2]!, wx, wy, 1, 'wash_step');
+    for (let s = 0; s < steps; s++)
+      rec.compute(this.pWashStep, step.bg[s % 2]!, wx, wy, 1, 'wash_step');
     for (const k of chunks) {
       c.snapshot(rec, k.win);
-      rec.compute(this.pWashLay, k.lay, Math.ceil(k.win.w / 8), Math.ceil(k.win.h / 8), 1, 'wash_lay');
+      rec.compute(
+        this.pWashLay,
+        k.lay,
+        Math.ceil(k.win.w / 8),
+        Math.ceil(k.win.h / 8),
+        1,
+        'wash_lay',
+      );
     }
     if (probe) rec.copyBufferToBuffer(this.washBounds, 0, this.washStaging, 0, 16);
     void rec.submit();
@@ -919,7 +939,12 @@ export class Pipeline {
     let next: Rect | null = null;
     if (b[0]! < WASH_FAR) {
       const m = p.steps + 2;
-      const wet = { x: b[0]! - m, y: b[1]! - m, w: -b[2]! - b[0]! + 1 + 2 * m, h: -b[3]! - b[1]! + 1 + 2 * m };
+      const wet = {
+        x: b[0]! - m,
+        y: b[1]! - m,
+        w: -b[2]! - b[0]! + 1 + 2 * m,
+        h: -b[3]! - b[1]! + 1 + 2 * m,
+      };
       next = intersectRect(wet, reach);
     }
     if (p.fresh) next = unionRect(next, p.fresh);
@@ -945,6 +970,9 @@ export class Pipeline {
         { binding: 1, texture: from },
         { binding: 2, texture: c.substrate },
         { binding: 3, texture: to },
+        // The film the water meets: wax and oil shed it (wash_step film_resist).
+        { binding: 4, texture: c.height_, layer: a },
+        { binding: 5, texture: c.phys, layer: a },
       ]);
     set = {
       u,

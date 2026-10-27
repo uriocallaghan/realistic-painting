@@ -1,7 +1,8 @@
 // #include "common.wgsl"
 // Pass 5 — drying. Wetness decays with a time constant that grows with film
-// thickness; viscosity rises and the surface roughens towards the dry film.
-// phys.w (film hiding power) is carried through unchanged.
+// thickness and the surface roughens towards the dry film. Wax does not
+// oxidise: a pastel film keeps WAX_TACK of its wetness for good.
+// phys.y (binder) and phys.w (film hiding power) are carried through unchanged.
 // Runs over large regions every few hundred milliseconds of document time.
 
 @group(0) @binding(0) var<uniform> U: FrameUniforms;
@@ -22,10 +23,10 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
   let h = textureLoad(heightR, lp, 0).r;
   let dt = U.params0.y;
   let tau = U.params3.x * (0.5 + h / 80.0);
-  let wet = phys.x * exp(-dt / max(tau, 1.0));
+  let wet = max(phys.x * exp(-dt / max(tau, 1.0)), min(phys.x, WAX_TACK * wax_of(phys.y)));
   let dried = phys.x - wet;
   // Oxidising oil loses some sheen but keeps the tool's finish: knife
   // plateaus stay the glossiest passages of a dry painting.
   let rough = min(phys.z + DRY_ROUGHEN * dried, 1.0);
-  textureStore(physW, p, vec4f(wet, mix(0.92, 0.28, wet), rough, phys.w));
+  textureStore(physW, p, vec4f(wet, phys.y, rough, phys.w));
 }

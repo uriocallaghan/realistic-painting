@@ -19,7 +19,7 @@ const SQUEEZE: f32 = 60.0;
 const PRESS_LEVEL: f32 = 0.3;
 
 fn mobile_fraction(phys: vec4f) -> f32 {
-  return clamp(phys.x * (1.0 - phys.y), 0.0, 1.0);
+  return film_mobile(phys, U.params5.w);
 }
 
 @compute @workgroup_size(8, 8, 1)
@@ -124,9 +124,11 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
   }
   let cov = max(paint.a, ps.a * clamp(hMobile / (hMobile + 2.0), 0.0, 1.0));
   let wet = clamp((phys.x * hStatic + qs.x * hMobile) / max(hNew, 1e-4), 0.0, 1.0);
+  // The binder travels with the paint that moves (a pastel smear carries its wax).
+  let binder = clamp((phys.y * hStatic + qs.y * hMobile) / max(hStatic + hMobile, 1e-4), -1.0, 1.0);
   if (!(hNew == hNew) || !(wet == wet)) { return; }
 
   textureStore(paintW, p, vec4f(pig, cov));
   textureStore(heightW, p, vec4f(hNew, 0.0, 0.0, 0.0));
-  textureStore(physW, p, vec4f(wet, mix(0.92, 0.28, wet), phys.z, phys.w));
+  textureStore(physW, p, vec4f(wet, binder, phys.z, phys.w));
 }

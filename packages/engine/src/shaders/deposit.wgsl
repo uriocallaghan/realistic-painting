@@ -18,13 +18,13 @@
 @group(0) @binding(10) var<storage, read> cellStart: array<u32>;
 @group(0) @binding(11) var<storage, read> cellCount: array<u32>;
 @group(0) @binding(12) var<storage, read> cellItems: array<u32>;
+// height of the active layer when this stroke began (µm): the film the tool meets
+@group(0) @binding(13) var baseTex: texture_2d<f32>;
 
 // Linear reflectance of the primed linen ground (matches render.wgsl).
 const GROUND: vec3f = vec3f(0.82, 0.78, 0.70);
 // Physical ceiling on the film (µm), mirrors MAX_FILM_UM in BristleModel.ts.
 const MAX_FILM_UM: f32 = 3000.0;
-// Film the hairs cannot lift out of the canvas tooth (BristleModel FILM_HOLD_UM).
-const FILM_HOLD_UM: f32 = 10.0;
 // How much of the wet relief under a pressed brush is flattened per batch
 // (CpuPipeline LEVEL_UNDER_BRUSH).
 const LEVEL_UNDER_BRUSH: f32 = 0.55;
@@ -71,10 +71,48 @@ fn dry_grain(pc: vec2f, tooth: f32) -> f32 {
   return tooth * 0.8 * (n - 0.5);
 }
 
+// ---- Media meeting media (CpuPipeline twin). The tool meets the film that was
+// there before this stroke (baseTex), whatever made it; its binder (phys.y)
+// and wetness decide what happens.
+
+// A dry stick sinks into a soft film (wet oil, a pastel layer) instead of
+// riding the weave: this share of its dryness is lost at full softness.
+const SINK_K: f32 = 0.85;
+// A hard point carves a soft film: depth of the groove it pushes to the rim
+// (a share of the film, up to SCRATCH_CAP_UM) and the crumbs it lifts off,
+// per batch at full force (sgraffito through pastel, a pencil line in wet oil).
+const SCRATCH_K: f32 = 2.0;
+const SCRATCH_CAP_UM: f32 = 400.0;
+const SCRATCH_LIFT: f32 = 0.35;
+// Oil dissolves the wax of a pastel layer it is laid over (turpentine blending).
+const WAX_SOLVE: f32 = 0.8;
+// A hard waxy point polishes a wax film towards this roughness (burnishing).
+const BURNISH_ROUGH: f32 = 0.25;
+const BURNISH_K: f32 = 0.08;
+
+// How deeply a tool sinks into the film it meets, 0..1: soft films (wet oil,
+// wax, loose dust) give way once they are thick enough to sink into.
+fn film_sink(hPre: f32, phys: vec4f) -> f32 {
+  return film_soft(phys.x, phys.y) * smoothstep(4.0, 40.0, hPre);
+}
+
+// How much of a dry stick's mark fails to take on the film it meets, 0..0.9.
+// Graphite skids on wax (wax resist) and on wet oil, the oil lubricating it;
+// wax slides on a layer of wax once the tooth is full (saturation) and on
+// loose graphite.
+fn film_slip(hPre: f32, phys: vec4f, toolB: f32) -> f32 {
+  if (toolB > 1.5) { return 0.0; }
+  let wax = wax_of(phys.y);
+  let oilWet = plastic(phys.x) * (1.0 - wax);
+  let s = dust_of(toolB) * (0.95 * wax + 0.6 * oilWet)
+    + wax_of(toolB) * (0.5 * wax * smoothstep(20.0, 120.0, hPre) + 0.35 * dust_of(phys.y));
+  return clamp(s * smoothstep(2.0, 20.0, hPre), 0.0, 0.9);
+}
+
 // Height of the film under a pixel against its surroundings (3 px ring of the
 // snapshot), normalised to ±0.5: the hairs ride on the crests of the paint they
-// cross and skip its hollows. Only set paint holds its crests up; fresh paste
-// (this stroke's own front among it) is ploughed through instead.
+// cross and skip its hollows. Only a set film holds its crests up; fresh paste
+// and soft wax (this stroke's own front among it) are ploughed through instead.
 fn film_relief(lp: vec2i) -> f32 {
   let h0 = textureLoad(heightR, lp, 0).r;
   var sum = 0.0;
@@ -83,23 +121,19 @@ fn film_relief(lp: vec2i) -> f32 {
     let q = clamp(lp + vec2i(round(vec2f(cos(ang), sin(ang)) * 3.0)), vec2i(0), U.rect.zw - 1);
     sum = sum + textureLoad(heightR, q, 0).r;
   }
-  let held = 1.0 - plastic(textureLoad(physR, lp, 0).x);
+  let ph = textureLoad(physR, lp, 0);
+  let held = 1.0 - film_soft(ph.x, ph.y);
   return clamp((h0 - sum / 8.0) / RELIEF_REF_UM, -0.5, 0.5) * held;
-}
-
-// How freely a film flows under the brush: fresh oil is a paste that the hairs
-// plough through; drying paint holds its shape.
-fn plastic(wet: f32) -> f32 {
-  return clamp(wet * 2.5, 0.0, 1.0);
 }
 
 // Hairs ploughing through wet paint flatten the ridges and grooves that were
 // there (an earlier stroke's striations, a touch-down blob) instead of piling
 // new relief on top of them: only the marks of the hairs passing now remain.
-// Weighted mean of the wet film on two rings around the pixel, read from the
-// snapshot; dry neighbours do not move, so they do not take part.
-fn level_under_brush(lp: vec2i, h: f32, wet: f32, force: f32) -> f32 {
-  let k0 = LEVEL_UNDER_BRUSH * min(force, 1.0) * plastic(wet);
+// A pressed tool does the same to soft wax. Weighted mean of the soft film on
+// two rings around the pixel, read from the snapshot; set paint does not move,
+// so it does not take part.
+fn level_under_brush(lp: vec2i, h: f32, phys: vec4f, force: f32) -> f32 {
+  let k0 = LEVEL_UNDER_BRUSH * min(force, 1.0) * film_soft(phys.x, phys.y);
   if (k0 < 1e-3 || h < 0.5) { return h; }
   var sum = 0.0;
   var wsum = 0.0;
@@ -108,7 +142,8 @@ fn level_under_brush(lp: vec2i, h: f32, wet: f32, force: f32) -> f32 {
     let dir = vec2f(cos(ang), sin(ang));
     for (var ring = 1; ring <= 2; ring = ring + 1) {
       let q = clamp(lp + vec2i(round(dir * f32(ring) * 2.0)), vec2i(0), U.rect.zw - 1);
-      let wq = plastic(textureLoad(physR, q, 0).x);
+      let pq = textureLoad(physR, q, 0);
+      let wq = film_soft(pq.x, pq.y);
       sum = sum + textureLoad(heightR, q, 0).r * wq;
       wsum = wsum + wq;
     }
@@ -151,7 +186,17 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
   }
   if (fmax <= 0.0) { return; }
   let relief = film_relief(lp);
-  h = level_under_brush(lp, h, phys.x, fmax);
+  // The film this stroke meets: its sink, slip and binder are read once, from
+  // what was there before the stroke, so a stick never sinks into or skids on
+  // the layer it is laying itself.
+  let hPre = min(textureLoad(baseTex, p, 0).r, h);
+  let toolB = U.params6.z;
+  let inherit = toolB > 1.5;
+  let hard = U.params6.w;
+  let overlap = max(U.params0.w, 1.0);
+  let sink = film_sink(hPre, phys);
+  let bite = 1.0 - film_slip(hPre, phys, toolB);
+  h = level_under_brush(lp, h, phys, fmax);
 
   for (var k = start; k < start + count; k = k + 1u) {
     let s = cellItems[k];
@@ -175,7 +220,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     // cov = 1 - exp(-h / kCov) is the invariant the deposit term builds up.
     let pick = o1.x * w;
     if (pick > 0.0) {
-      h = max(min(h, FILM_HOLD_UM), h - pick);
+      h = max(min(h, film_hold(phys.y)), h - pick);
       paint.a = min(paint.a, 1.0 - exp(-h / kCov));
     }
 
@@ -191,7 +236,9 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     // Below zero it is a fluid (ink) that floods the valleys even from a
     // nearly empty pen.
     let tooth = U.params5.w;
-    let dryness = max(tooth, 0.0);
+    // A dry stick pressed into a soft film is in full contact with it: the
+    // weave under the film no longer breaks its mark.
+    let dryness = max(tooth, 0.0) * (1.0 - SINK_K * sink);
     let weave = mix(sub.r, 0.5, 0.7 * dryness);
     // Only a nearly empty tip rides the crests of the paint: a loaded one
     // fills the hollows. A dry stick always rides them.
@@ -206,14 +253,17 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     let band = (0.15 + 0.08 * max(r - 1.0, 0.0)) * (1.0 + 2.0 * burial) * (1.0 + 0.4 * dryness);
     let gate = smoothstep(thr - band, thr + band, surfaceTop);
     // The film never grows past the physical ceiling; the excess stays on the brush.
-    let dep = min(o0.w * wp * gate * crumb(pc, h, fill), max(0.0, MAX_FILM_UM - h));
+    let dep = min(o0.w * wp * gate * bite * crumb(pc, h, fill), max(0.0, MAX_FILM_UM - h));
     if (dep > 0.0) {
       let hOld = h;
       let wetOld = phys.x;
       // The incoming paint stirs into a surface layer of the existing wet
       // film about as thick as itself (plus a few µm), not the whole film:
       // blue over thick wet yellow reads as blue tinted by yellow, not yellow.
-      let mixDepth = wetOld * min(hOld, dep * 1.5 + 4.0) * paint.a;
+      // Wet oil also dissolves the wax of a pastel layer and takes up loose dust
+      // (charcoal greys the paint laid over it), whatever their own wetness.
+      let solvent = o1.y * (WAX_SOLVE * wax_of(phys.y) + dust_of(phys.y));
+      let mixDepth = max(wetOld, solvent) * min(hOld, dep * 1.5 + 4.0) * paint.a;
       var pig = o0.rgb;
       if (mixDepth > 1e-4) {
         pig = pig_mix(paint.rgb, mixDepth, o0.rgb, dep);
@@ -238,13 +288,30 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
         wetNew = wetNew * (1.0 - sub.g * 0.35);
       }
       let hidingNew = (filmHiding * hOld + o1.z * dep) / max(h, 1e-4);
-      phys = vec4f(wetNew, mix(0.92, 0.28, wetNew), mix(phys.z, U.params4.w, dep / max(h, 1e-4)), hidingNew);
+      let binderNew = select(clamp((phys.y * hOld + toolB * dep) / max(h, 1e-4), -1.0, 1.0), phys.y, inherit);
+      phys = vec4f(wetNew, binderNew, mix(phys.z, U.params4.w, dep / max(h, 1e-4)), hidingNew);
     }
 
     // Groove: the tip presses into wet paint and pushes it to the rim.
     if (hair && h > 0.5 && phys.x > 0.02) {
       let g = grooveK * force * phys.x * min(h, grooveCap);
       h = max(0.0, h - g * groove_kernel(t));
+    }
+
+    // Scratch: a hard point drawn through a soft film it met carves it,
+    // pushing the film to the rims of its line and flicking crumbs off, down
+    // to what lies beneath (sgraffito through pastel, a lead line in wet oil).
+    let cut = hard * force * sink / overlap;
+    if (hair && cut > 1e-4 && h > 1.0) {
+      let g = SCRATCH_K * cut * min(h, SCRATCH_CAP_UM);
+      h = max(0.0, h - g * groove_kernel(t));
+      h = h * (1.0 - SCRATCH_LIFT * cut * splat_kernel(t));
+      paint.a = min(paint.a, 1.0 - exp(-h / kCov));
+    }
+    // Burnish: a hard waxy point polishes the wax it presses.
+    if (hair && !inherit) {
+      let bk = BURNISH_K * hard * min(force, 1.0) * wax_of(toolB) * wax_of(phys.y) / overlap;
+      phys.z = mix(phys.z, min(phys.z, BURNISH_ROUGH), bk);
     }
   }
 

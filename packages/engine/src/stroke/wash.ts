@@ -45,6 +45,11 @@ export const WASH = {
   GLUE_REF: 0.05,
   /** Standing water runs towards the hollows of the paper (gravity on its relief), µm of head per unit relief. */
   GRAVITY: 3,
+  /**
+   * Water on a film that sheds it (wax, oil: media.ts waterResist) beads up and runs off into the open paper
+   * beside it, µm of head per unit of resist difference (wax resist).
+   */
+  BEAD: 30,
   /** Mineral pigments settle into the hollows of the paper as they fix (granulation). */
   GRAIN: 0.7,
   /**

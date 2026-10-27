@@ -349,6 +349,117 @@ test('wet strokes cross without piling up, on a scanned ground, alike on GPU and
   expect((await diagnostics(page)).errorCount).toBe(0);
 });
 
+test('media meet alike on GPU and CPU: a lead carves pastel, oil dissolves it', async ({
+  page,
+}) => {
+  await openStudio(page);
+  const W = 360;
+  const H = 240;
+  await page.evaluate(
+    async ({ W, H }) => {
+      const e = (
+        window as unknown as {
+          __linseed: {
+            engine: {
+              newDocument(spec: unknown, title: string): Promise<void>;
+              substrateReady: Promise<void>;
+            };
+          };
+        }
+      ).__linseed.engine;
+      await e.newDocument(
+        { width: W, height: H, substratePreset: 'linen-fine', substrateSeed: 7 },
+        'media',
+      );
+      await e.substrateReady;
+    },
+    { W, H },
+  );
+  await page.waitForTimeout(300);
+  const line = (x0: number, y0: number, x1: number, y1: number, p: number): StrokeSample[] =>
+    Array.from({ length: 80 }, (_, i) => {
+      const u = i / 79;
+      return {
+        t: (u * Math.hypot(x1 - x0, y1 - y0)) / 0.5,
+        x: x0 + (x1 - x0) * u,
+        y: y0 + (y1 - y0) * u,
+        p,
+        tiltX: 0,
+        tiltY: 0,
+        azimuth: NaN,
+      };
+    });
+  const load = (primary: string) => ({
+    primary,
+    secondary: null,
+    ratio: 0,
+    amount: 0.85,
+    wetness: 0.9,
+  });
+  const strokesIn = [
+    {
+      brush: 'oil-pastel',
+      size: 36,
+      samples: line(30, 120, 330, 120, 0.7),
+      load: load('cadmium-yellow'),
+    },
+    {
+      brush: 'pencil-2h',
+      size: 8,
+      samples: line(130, 20, 130, 220, 0.9),
+      load: load('ivory-black'),
+    },
+    {
+      brush: 'hog-flat',
+      size: 40,
+      samples: line(250, 20, 250, 220, 0.7),
+      load: load('ultramarine-blue'),
+    },
+  ];
+  for (const s of strokesIn)
+    await paint(page, s.samples, { brushId: s.brush, size: s.size, load: s.load });
+  await page.waitForTimeout(500);
+  const gpu = await exportPixels(page);
+  const seeds = await page.evaluate(() =>
+    (
+      window as unknown as { __linseed: { engine: { doc: { strokes: { seed: number }[] } } } }
+    ).__linseed.engine.doc.strokes.map((s) => s.seed),
+  );
+
+  const cpu = new CpuPipeline({ width: W, height: H, seed: 7, substratePreset: 'linen-fine' });
+  strokesIn.forEach((s, i) =>
+    cpu.stroke({
+      preset: brushById(s.brush),
+      size: s.size,
+      load: s.load,
+      samples: s.samples,
+      seed: seeds[i],
+    }),
+  );
+  const mean = (x0: number, y0: number, x1: number, y1: number) => {
+    let sum = 0;
+    for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) sum += cpu.height[y * W + x]!;
+    return sum / ((x1 - x0) * (y1 - y0));
+  };
+  const band = mean(50, 112, 100, 128);
+  const cut = mean(128, 112, 132, 128);
+  console.log(`pastel ${band.toFixed(0)} µm, under the lead ${cut.toFixed(0)} µm`);
+  expect(cut).toBeLessThan(band * 0.85);
+
+  const ref = cpu.render(
+    { azimuth: Math.PI * 0.75, elevation: Math.PI * 0.28, intensity: 1 },
+    'rendered',
+    1,
+  );
+  let sum = 0;
+  for (let q = 0; q < W * H; q++)
+    for (let ch = 0; ch < 3; ch++) sum += Math.abs(gpu.data[q * 4 + ch]! - ref[q * 3 + ch]!) / 3;
+  const meanDiff = sum / (W * H) / 255;
+  console.log(`mixed media parity: mean |Δ| = ${(meanDiff * 100).toFixed(2)} %`);
+  expect(meanDiff).toBeLessThan(0.06);
+  expect((await diagnostics(page)).errorCount).toBe(0);
+});
+
 test('all eight brushes paint on the GPU and look different', async ({ page }) => {
   test.setTimeout(900_000); // eight strokes on a software GPU
   await openStudio(page);

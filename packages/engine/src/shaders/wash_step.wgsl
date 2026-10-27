@@ -18,12 +18,19 @@
 @group(0) @binding(1) var srcTex: texture_2d<u32>;
 @group(0) @binding(2) var substrateTex: texture_2d<f32>;
 @group(0) @binding(3) var dstTex: texture_storage_2d<rgba32uint, write>;
+// the film of the active layer: wax and oil on it shed the water (common.wgsl water_resist)
+@group(0) @binding(4) var filmHeight: texture_2d<f32>;
+@group(0) @binding(5) var filmPhys: texture_2d<f32>;
 
 const TILE: i32 = 16;
 const SPAN: u32 = 18u;
 // state texels of the tile and its ring
 var<workgroup> tS: array<vec4u, 324>;
-// relief, ink absorbency, fibre connectivity, 1 inside the box (0: a wall)
+// relief, ink absorbency, fibre connectivity, 1 + bead surface inside the box (0: a wall).
+// A film that sheds water seals the paper under it (little absorbency: water
+// will not wet it, ink hardly takes) and raises the surface the water sees:
+// water runs off it into the open paper, and on a wide patch of wax it pulls
+// into droplets that dry as dots (wax resist).
 var<workgroup> tU: array<vec4f, 324>;
 
 // Water flowing from pixel `a` to pixel `b` in one step (≥ 0): a wet fibre
@@ -31,11 +38,12 @@ var<workgroup> tU: array<vec4f, 324>;
 // one only once the water beside it stands above its pinning threshold
 // (surface tension at the front), lower along well-connected fibres and on
 // absorbent paper. Glue slows dense ink; standing water runs towards the
-// hollows of the paper.
+// hollows of the paper, and beads off a film that sheds it onto open paper.
 fn rate(wa: vec2f, ua: vec4f, wb: f32, ub: vec4f, k: f32) -> f32 {
   if (wa.x <= WASH_WET) { return 0.0; }
   let level = select((WASH_PIN * (0.2 + 4.0 * (1.0 - ub.z))) / (0.25 + ub.y), wb, wb > WASH_WET);
-  let head = wa.x - level + WASH_GRAVITY * (ua.x - ub.x);
+  // Never more head than the water there is to push.
+  let head = min(wa.x - level + WASH_GRAVITY * (ua.x - ub.x) + WASH_BEAD * (ua.w - ub.w), wa.x);
   if (head <= 0.0) { return 0.0; }
   let perm = 0.5 * (ua.z + ub.z) * (0.3 + 0.7 * ub.y);
   let glue = 1.0 / (1.0 + (WASH_GLUE * wa.y / wa.x) / WASH_GLUE_REF);
@@ -65,7 +73,8 @@ fn main(
     if (inBox) {
       t = textureLoad(srcTex, q, 0);
       let sub = textureLoad(substrateTex, q, 0);
-      u = vec4f(sub.r, ink_absorb(sub.g), sub.a, 1.0);
+      let resist = water_resist(textureLoad(filmHeight, q, 0).r, textureLoad(filmPhys, q, 0).y);
+      u = vec4f(sub.r, ink_absorb(sub.g) * (1.0 - resist), sub.a, 1.0 + bead_surface(q, resist));
     }
     tS[i] = t;
     tU[i] = u;
@@ -131,7 +140,9 @@ fn main(
   let gran = 1.0 + WASH_GRAIN * granulation(st.ink.w, st.ink.rgb) * (0.5 - ui.x) * 2.0;
   // Long fibres catch more of the passing ink: the halo is feathered along them.
   let fibre = 0.4 + 1.2 * ui.z;
-  let kfix = (WASH_FIX_ABSORB * ui.y + WASH_FIX_EDGE / (w1 + WASH_EDGE_W0)) * max(gran, 0.0) * fibre;
+  // Wax coats the fibres: ink caught on it only where the water dries (dots).
+  let resist = (ui.w - 1.0) / (0.6 + 0.8 * vnoise(vec2f(p) / 3.0));
+  let kfix = (WASH_FIX_ABSORB * ui.y + WASH_FIX_EDGE / (w1 + WASH_EDGE_W0)) * max(gran, 0.0) * fibre * (1.0 - resist);
   var dep = s1 * (1.0 - exp(-kfix * dt));
   if (w1 <= WASH_WET) {
     dep = s1;

@@ -18,6 +18,7 @@ const WASH_EDGE_EVAP: f32 = 0.3;
 const WASH_GLUE: f32 = 6.0;
 const WASH_GLUE_REF: f32 = 0.05;
 const WASH_GRAVITY: f32 = 3.0;
+const WASH_BEAD: f32 = 30.0;
 const WASH_GRAIN: f32 = 0.7;
 const WASH_LAYER_T: f32 = 2e-4;
 const WASH_HIDING: f32 = 0.1;

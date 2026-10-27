@@ -103,6 +103,18 @@ export interface BrushPreset {
    * the ground and spread through it before they fix (stroke/wash.ts).
    */
   medium?: 'ink';
+  /**
+   * What binds the film the tool lays, −1..1 (the film's `phys.y`, mixed by mass where media meet):
+   * −1 loose dust (graphite, charcoal: no binder, smudges and lifts into wet paint), 0 drying oil (paint),
+   * +1 wax (oil pastel, crayon: never hardens, sheds water, softens under oil). Default 0. Ignored by tools
+   * that never carry their own material (blender, rag, colour shaper): they move what they find.
+   */
+  binder?: number;
+  /**
+   * How hard the point is against a soft film, 0..1: a hard lead or a crayon point carves through wet oil or a
+   * waxy layer (sgraffito) instead of riding over it; a soft pastel only smears. Default 0 (hair, rag).
+   */
+  hardness?: number;
   /** An ink brush loaded with clean water only, whatever colour is picked. */
   waterOnly?: boolean;
   /**
@@ -487,6 +499,8 @@ const PENCIL_BASE = {
 
 export const PENCIL_2H: BrushPreset = {
   ...PENCIL_BASE,
+  binder: -1,
+  hardness: 1,
   id: 'pencil-2h',
   name: '2H Pencil',
   blurb: 'Hard, fine lead. Light, crisp lines that only graze the tooth.',
@@ -506,6 +520,8 @@ export const PENCIL_2H: BrushPreset = {
 
 export const PENCIL_HB: BrushPreset = {
   ...PENCIL_BASE,
+  binder: -1,
+  hardness: 0.8,
   id: 'pencil-hb',
   name: 'HB Pencil',
   blurb: 'The everyday lead. Sketching and hatching; pressure darkens the line.',
@@ -524,6 +540,8 @@ export const PENCIL_HB: BrushPreset = {
 
 export const PENCIL_6B: BrushPreset = {
   ...PENCIL_BASE,
+  binder: -1,
+  hardness: 0.5,
   id: 'pencil-6b',
   name: '6B Pencil',
   blurb: 'Soft, dark lead with a graphite sheen. Rich tone, grainy at a light touch.',
@@ -546,6 +564,8 @@ export const PENCIL_6B: BrushPreset = {
 
 export const CHARCOAL_PENCIL: BrushPreset = {
   ...PENCIL_BASE,
+  binder: -1,
+  hardness: 0.45,
   id: 'charcoal-pencil',
   name: 'Charcoal Pencil',
   blurb: 'Compressed charcoal in wood. Velvet-matte blacks that break on the grain.',
@@ -570,6 +590,8 @@ export const CHARCOAL_PENCIL: BrushPreset = {
 
 export const COLOUR_PENCIL: BrushPreset = {
   ...PENCIL_BASE,
+  binder: 0.6,
+  hardness: 0.7,
   id: 'colour-pencil',
   name: 'Colour Pencil',
   blurb: 'Waxy coloured lead. Builds up in layers; burnish hard to fill the grain.',
@@ -589,6 +611,8 @@ export const COLOUR_PENCIL: BrushPreset = {
 
 export const GRAPHITE_STICK: BrushPreset = {
   ...PENCIL_BASE,
+  binder: -1,
+  hardness: 0.35,
   id: 'graphite-stick',
   name: 'Graphite Stick',
   blurb: 'A woodless block laid on its side. Broad, even tone that reveals the weave.',
@@ -638,6 +662,8 @@ const PASTEL_BASE = {
 
 export const OIL_PASTEL: BrushPreset = {
   ...PASTEL_BASE,
+  binder: 1,
+  hardness: 0.12,
   id: 'oil-pastel',
   name: 'Oil Pastel',
   blurb: 'The worn end of a pastel stick. Creamy colour that catches on the grain.',
@@ -658,6 +684,8 @@ export const OIL_PASTEL: BrushPreset = {
 
 export const PASTEL_SIDE: BrushPreset = {
   ...PASTEL_BASE,
+  binder: 1,
+  hardness: 0.1,
   id: 'pastel-side',
   name: 'Pastel Side',
   blurb: 'A broken stick dragged on its side. Wide, skipping passes over the weave.',
@@ -680,6 +708,8 @@ export const PASTEL_SIDE: BrushPreset = {
 
 export const SOFT_PASTEL: BrushPreset = {
   ...PASTEL_BASE,
+  binder: 1,
+  hardness: 0.03,
   id: 'soft-oil-pastel',
   name: 'Soft Oil Pastel',
   blurb: 'Extra-soft, buttery stick. Thick, smearable colour that buries the grain.',
@@ -706,6 +736,8 @@ export const SOFT_PASTEL: BrushPreset = {
 
 export const WAX_CRAYON: BrushPreset = {
   ...PASTEL_BASE,
+  binder: 1,
+  hardness: 0.4,
   id: 'wax-crayon',
   name: 'Wax Crayon',
   blurb: 'Hard paraffin crayon. Thin, waxy, shiny strokes full of bare grain.',
@@ -733,6 +765,8 @@ export const WAX_CRAYON: BrushPreset = {
 
 export const OIL_BAR: BrushPreset = {
   ...PASTEL_BASE,
+  binder: 0.2,
+  hardness: 0.03,
   id: 'oil-bar',
   name: 'Oil Bar',
   blurb: 'Oil paint in a fat stick. Juicy, wet impasto drawn straight onto the canvas.',
@@ -762,6 +796,7 @@ export const OIL_BAR: BrushPreset = {
 /** A rubber-tipped colour shaper: no colour of its own, it pushes, smudges and blends pastel and paint. */
 export const COLOUR_SHAPER: BrushPreset = {
   ...PASTEL_BASE,
+  hardness: 0.25,
   id: 'colour-shaper',
   name: 'Colour Shaper',
   blurb: 'A firm rubber tip. Smudges, blends and pushes pastel without adding any.',
@@ -1007,6 +1042,14 @@ const RENAMED: Readonly<Record<string, string>> = {
   'sumi-brush': 'goat-brush',
   'ink-wash': 'paibi',
 };
+
+/** deposit.wgsl BINDER_INHERIT: a tool that carries no material of its own leaves the film's binder as it is. */
+export const BINDER_INHERIT = 2;
+
+/** The binder a tool's film carries (params6.z), or BINDER_INHERIT. */
+export function toolBinder(preset: BrushPreset): number {
+  return preset.loadsPaint ? (preset.binder ?? 0) : BINDER_INHERIT;
+}
 
 export function brushById(id: string): BrushPreset {
   const b = BRUSHES.find((x) => x.id === (RENAMED[id] ?? id));

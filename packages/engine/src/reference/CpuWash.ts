@@ -6,6 +6,7 @@
  */
 import { WASH, granulation, inkAbsorb, inkStrength } from '../stroke/wash';
 import type { PigmentMath, RGB } from '../pigment/PigmentMath';
+import { beadSurface, waterResist } from '../stroke/media';
 
 const clamp01 = (x: number) => (x < 0 ? 0 : x > 1 ? 1 : x);
 const mix = (a: number, b: number, t: number) => a + (b - a) * t;
@@ -70,6 +71,8 @@ export class CpuWash {
     this.sW = new Float32Array(n);
     this.sS = new Float32Array(n);
     this.sM = new Float32Array(n * 4);
+    this.seal = new Float32Array(n).fill(1);
+    this.bead = new Float32Array(n);
   }
 
   get wet(): boolean {
@@ -126,6 +129,7 @@ export class CpuWash {
     if (!this.box) return;
     let steps = Math.round(seconds * WASH.HZ);
     let final = false;
+    this.readFilm(film);
     while (steps-- > 0) {
       this.clock += 1 / WASH.HZ;
       final = this.clock >= WASH.SECONDS;
@@ -145,15 +149,36 @@ export class CpuWash {
     while (this.box) this.advance(0.25, film);
   }
 
+  /** 1 − water_resist of the film at a pixel, and its bead surface, for the step being run. */
+  private readonly seal: Float32Array;
+  private readonly bead: Float32Array;
+
   /** Substrate of the twin: set by CpuPipeline. */
   substrate: Float32Array = new Float32Array(0);
 
   /* ---- wash_step.wgsl ----------------------------------------------- */
 
+  /**
+   * wash_step reads the film once per tile: what sheds water seals the paper and raises the surface the water
+   * sees. The film only changes when ink is laid, after the steps of an advance.
+   */
+  private readFilm(film: FilmPlanes): void {
+    const b = this.box!;
+    const { w } = this;
+    for (let y = Math.max(0, b.y0 - 1); y <= Math.min(this.h - 1, b.y1 + 1); y++)
+      for (let x = Math.max(0, b.x0 - 1); x <= Math.min(w - 1, b.x1 + 1); x++) {
+        const i = y * w + x;
+        const r = waterResist(film.height[i]!, film.phys[i * 4 + 1]!);
+        this.seal[i] = 1 - r;
+        this.bead[i] = beadSurface(x, y, r);
+      }
+  }
+
   private step(): void {
     const b = this.box!;
     const { w } = this;
     const U = this.substrate;
+    const seal = this.seal;
     const dt = 1 / WASH.HZ;
     this.sW.set(this.W);
     this.sS.set(this.S);
@@ -220,17 +245,21 @@ export class CpuWash {
           this.M[o + 3] = (sM[o + 3]! * sKeep + mh) / s1;
         }
         // Evaporation and fixation, on the water the flow left.
-        const a = inkAbsorb(U[o + 1]!);
+        const sl = seal[i]!;
+        const a = inkAbsorb(U[o + 1]!) * sl;
         let W1 = Math.max(
           0,
           Wi + dW - dt * (WASH.EVAP + WASH.SINK * a) * (1 + WASH.EDGE_EVAP * dry),
         );
-        const gran =
-          1 + WASH.GRAIN * granulation(this.M[o + 3]!, this.mrgb(i)) * (0.5 - U[o]!) * 2;
+        const gran = 1 + WASH.GRAIN * granulation(this.M[o + 3]!, this.mrgb(i)) * (0.5 - U[o]!) * 2;
         // Long fibres catch more of the passing ink: the halo is feathered along them.
         const fibre = 0.4 + 1.2 * U[o + 3]!;
+        // wash_step: wax coats the fibres; ink is caught on it only where the water dries.
         const kfix =
-          (WASH.FIX_ABSORB * a + WASH.FIX_EDGE / (W1 + WASH.EDGE_W0)) * Math.max(gran, 0) * fibre;
+          (WASH.FIX_ABSORB * a + WASH.FIX_EDGE / (W1 + WASH.EDGE_W0)) *
+          Math.max(gran, 0) *
+          fibre *
+          sl;
         let dep = s1 * (1 - Math.exp(-kfix * dt));
         if (W1 <= WASH.WET) {
           dep = s1;
@@ -255,10 +284,18 @@ export class CpuWash {
     const U = this.substrate;
     const fs = U[src * 4 + 3]!,
       fd = U[dst * 4 + 3]!;
-    const ad = inkAbsorb(U[dst * 4 + 1]!);
+    // wash_step: a film that sheds water seals the paper under it and raises the surface the water sees.
+    const ad = inkAbsorb(U[dst * 4 + 1]!) * this.seal[dst]!;
     const Wd = this.sW[dst]!;
     const level = Wd > WASH.WET ? Wd : (WASH.PIN * (0.2 + 4 * (1 - fd))) / (0.25 + ad);
-    const head = Ws - level + WASH.GRAVITY * (U[src * 4]! - U[dst * 4]!);
+    // Never more head than the water there is to push.
+    const head = Math.min(
+      Ws -
+        level +
+        WASH.GRAVITY * (U[src * 4]! - U[dst * 4]!) +
+        WASH.BEAD * (this.bead[src]! - this.bead[dst]!),
+      Ws,
+    );
     if (head <= 0) return 0;
     const perm = 0.5 * (fs + fd) * (0.3 + 0.7 * ad);
     const conc = this.sS[src]! / Ws;
@@ -333,7 +370,7 @@ export class CpuWash {
     const filmHiding = Math.max(Q[i * 4 + 3]!, 0.2);
     // Dry and locked in the fibres: no wet film for later strokes to move.
     Q[i * 4] = Q[i * 4]! * (hOld / h);
-    Q[i * 4 + 1] = mix(0.92, 0.28, Q[i * 4]!);
+    Q[i * 4 + 1] = Q[i * 4 + 1]! * (hOld / h);
     // Dense ink dries with the glue's soft sheen, a pale wash as matte as the paper.
     Q[i * 4 + 2] = mix(Q[i * 4 + 2]!, mix(0.88, 0.5, smoothstep(0.3, 3, dep)), dh / h);
     Q[i * 4 + 3] = (filmHiding * hOld + hide * dh) / h;

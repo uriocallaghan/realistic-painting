@@ -490,3 +490,47 @@ quadre acaba el rentat a l'instant.
 `tests/unit/ink.test.ts`: la tinta no es perd (dins el 3 %), els tons segueixen l'aigua, el xuan cru escampa
 més que l'encolat, la tinta seca no es mou amb aigua, l'aigua sobre tinta humida l'escampa, i les constants WGSL
 coincideixen amb `stroke/wash.ts`.
+
+## Ronda 9 — els medis es toquen
+
+Data: 2026-10-27. Fins ara cada capa era una sola pel·lícula «sense memòria»: un llapis sobre oli humit, un pastel
+sobre pastel o una tinta sobre cera feien el mateix que sobre la tela, perquè la pel·lícula no sabia de què era. Cada
+píxel guarda ara el seu **aglutinant** a `phys.y` (abans hi havia la viscositat, que només era una funció de la
+humitat): −1 pols solta (grafit, carbó), 0 oli secant, +1 cera (pastel a l'oli, ceres). Es barreja per massa on els
+medis es troben. Cada eina té un `binder` i una `hardness`, i el que fa depèn de la pel·lícula que hi havia **abans de
+la pinzellada** (`strokeBase`), perquè un pastel no s'enfonsi ni rellisqui sobre la seva pròpia capa fresca.
+Bessó a `stroke/media.ts`.
+
+### Què passa ara
+
+| Trobada                          | Física                                                                | Al model                                                                                                                    |
+| -------------------------------- | --------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| Punta dura sobre pel·lícula tova | El llapis talla l'oli humit o el pastel i aparta la pasta (esgrafiat) | Solc que empeny la pel·lícula a les vores i n'arrenca engrunes (`SCRATCH_K`, `SCRATCH_LIFT`), segons duresa × tovor         |
+| Barra seca sobre tou             | S'enfonsa: el gra de la tela ja no trenca el traç                     | La sequedat (`tooth`) es redueix fins a un 85 % segons la tovor de la pel·lícula de sota                                    |
+| Grafit sobre cera / oli humit    | Rellisca: gairebé no marca                                            | `film_slip`: el traç no pren fins a un 90 %                                                                                 |
+| Cera sobre cera gruixuda         | Saturació: el gra ja és ple, la barra llisca                          | Fins a un 50 % menys de traç a partir de ~20–120 µm de cera                                                                 |
+| Oli sobre pastel                 | L'oli dissol la cera                                                  | La cera es remou dins la pintura nova com si fos humida (`WAX_SOLVE`)                                                       |
+| Oli sobre carbó                  | La pintura humida s'endú la pols i s'embruta                          | La pols compta com a humida en recollir-la i en barrejar-la (`DUST_LIFT`); el blanc arrossegat surt gris                    |
+| Pastel al cap de dies            | La cera no s'oxida: continua tova                                     | L'assecat s'atura a `WAX_TACK` (0,3) d'humitat sobre la cera                                                                |
+| Tinta sobre cera o oli           | L'aigua no mulla la cera: rellisca a les vores i fa gotes             | El pinzell hi deixa un 15 % del líquid, l'aigua corre cap al paper obert i fa gotes (`WASH_BEAD`), la cera no fixa la tinta |
+
+### Mesures (bessó CPU, alçada al mig del traç creuat)
+
+| Escena                                | Alçada                      |
+| ------------------------------------- | --------------------------- |
+| 2H a través d'oli humit (porc pla)    | 105 → 66 µm (37 % de solc)  |
+| 2H a través de pastel a l'oli         | 63 → 37 µm                  |
+| 2H a través de pastel tou             | 150 → 82 µm                 |
+| 2H sobre oli sec (3 dies)             | +2 µm de grafit, sense solc |
+| Tinta fixada sobre cera / sobre paper | ~25 %                       |
+
+A la GPU (Chrome, Mac M): el 2H porta el pastel de 46 a 24 µm, i la paritat GPU↔CPU d'una escena de pastel, llapis i
+oli és de l'1,50 %. L'oli pur no canvia: amb aglutinant 0 i duresa 0 totes les fórmules noves donen el mateix que abans.
+
+### Pendent
+
+- Difuminar el carbó **fora** del traç: dins del traç el pinzell, el drap o el difuminador omplen el gra i l'enfosqueixen,
+  però el que recullen no ho tornen a deixar sobre la tela neta (el pinzell net té el llindar de pinzell sec). Cal que la
+  punta sàpiga que porta pols.
+- El drap no esborra el carbó (el limita la conservació de massa per contacte).
+- Els quadres desats abans d'aquesta ronda llegeixen totes les pel·lícules com a oli.

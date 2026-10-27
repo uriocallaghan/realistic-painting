@@ -38,8 +38,6 @@ const HAIR_TRAVEL: f32 = 0.7;
 const RIDE_K: f32 = 1.5;
 const RIDE_MIN_UM: f32 = 4.0;
 const SCRAPE_RATE: f32 = 0.75;
-// Film the hairs cannot lift out of the canvas tooth, µm (BristleModel FILM_HOLD_UM).
-const FILM_HOLD_UM: f32 = 10.0;
 
 @compute @workgroup_size(64, 1, 1)
 fn main(@builtin(global_invocation_id) gid: vec3u) {
@@ -105,7 +103,9 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     }
     // Pickup: wet paint under the tip migrates onto the tip film.
     let free = max(0.0, tipCap * TIP_OVERFILL - tipMass);
-    let wetHeight = ch * cphys.x;
+    // Loose dust (graphite, charcoal) comes off as if it were wet: smudged by a
+    // blender or a rag, picked up into a paint brush (common.wgsl lift_wet).
+    let wetHeight = ch * lift_wet(cphys.x, cphys.y);
     // A tip with little paint on it scrapes: it lifts wet paint far more
     // readily than a loaded one (which mostly slides on its own film).
     let fill = clamp(tipMass / tipCap, 0.0, 1.0);
@@ -115,8 +115,9 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     let hp = clamp(vec2i(floor(g0.xy)), vec2i(0), U.canvas.xy - 1);
     let hh = textureLoad(heightTex, hp, 0).r;
     let hphys = textureLoad(physTex, hp, 0);
-    let here = hh * hphys.x;
-    let under = min(textureLoad(baseTex, hp, 0).r, hh) * hphys.x;
+    let hereWet = lift_wet(hphys.x, hphys.y);
+    let here = hh * hereWet;
+    let under = min(textureLoad(baseTex, hp, 0).r, hh) * hereWet;
     // A loaded tip rides on the wet film that was already there: it lays less
     // of its own paint and scrapes up what stands proud of its path, so a
     // second stroke over wet paint drags it along instead of stacking on it.
@@ -127,7 +128,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     let gap = under / (RIDE_K * own + RIDE_MIN_UM);
     let ride = gap / (1.0 + gap);
     // The hair lifts paint where it is; the wet film ahead only sets what it meets next.
-    let lifted = pickupRate * (1.0 + 2.0 * (1.0 - fill)) * max(0.0, min(wetHeight, here) - FILM_HOLD_UM) * force * ds;
+    let lifted = pickupRate * (1.0 + 2.0 * (1.0 - fill)) * max(0.0, min(wetHeight, here) - film_hold(hphys.y)) * force * ds;
     // Only paint the tip carries can hold it up: an empty brush (blender, rag)
     // sinks into the film and lifts it the ordinary way.
     let scraped = SCRAPE_RATE * ride * fill * under * force * ds;

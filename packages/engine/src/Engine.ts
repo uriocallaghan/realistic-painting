@@ -1297,7 +1297,8 @@ export class Engine {
   ): Promise<{
     height: number;
     wet: number;
-    viscosity: number;
+    /** What binds the film: −1 loose dust, 0 oil, +1 wax (stroke/media.ts). */
+    binder: number;
     roughness: number;
     hiding: number;
     coverage: number;
@@ -1337,7 +1338,7 @@ export class Engine {
       coverage: f16(p16[3]!),
       height: h32[0]!,
       wet: f16(q16[0]!),
-      viscosity: f16(q16[1]!),
+      binder: f16(q16[1]!),
       roughness: f16(q16[2]!),
       hiding: f16(q16[3]!),
     };

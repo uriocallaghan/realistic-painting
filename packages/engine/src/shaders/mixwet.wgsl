@@ -45,7 +45,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u) {
     }
     lap = lap + (hn - h);
   }
-  let mob = phys.x * (1.0 - phys.y);
+  let mob = phys.x * (1.0 - viscosity(phys.x));
   let hNew = max(0.0, h + lap * 0.25 * level * mob);
 
   textureStore(paintW, p, vec4f(pig, cov));

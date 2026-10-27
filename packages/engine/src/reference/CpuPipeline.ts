@@ -16,7 +16,6 @@ import {
   contactOverlap,
   HAIR_TRAVEL,
   MAX_FILM_UM,
-  FILM_HOLD_UM,
   splatArea,
   initialBristleState,
   stepLoad,
@@ -25,7 +24,13 @@ import {
   type LoadState,
   type Substep,
 } from '../brush/BristleModel';
-import { brushCapacity, hairScale, TIP_FRACTION, type BrushPreset } from '../brush/presets';
+import {
+  brushCapacity,
+  hairScale,
+  toolBinder,
+  TIP_FRACTION,
+  type BrushPreset,
+} from '../brush/presets';
 import { kmLiteMath, type PigmentMath, type RGB } from '../pigment/PigmentMath';
 import { StrokeScheduler } from '../stroke/StrokeScheduler';
 import { DEFAULT_SIM_PARAMS, type SimParams } from '../stroke/SimParams';
@@ -37,7 +42,20 @@ import {
 } from '../canvas/CanvasState';
 import { lightDirection } from '../render/light';
 import { CpuWash, type FilmPlanes } from './CpuWash';
+import { hash21, vnoise } from '../util/noise';
 import { WASH } from '../stroke/wash';
+import {
+  WAX_TACK,
+  dustOf,
+  filmHold,
+  filmMobile,
+  filmSoft,
+  liftWet,
+  plastic,
+  viscosity,
+  waterResist,
+  waxOf,
+} from '../stroke/media';
 import { IMPASTO_GAIN, MAX_SUBSTEPS_PER_BATCH, crumbOffset } from '../stroke/constants';
 import type { CanvasSpec } from '@linseed/schema';
 import { DEFAULT_GROUND } from '@linseed/schema';
@@ -56,6 +74,16 @@ const PASTE_SLUMP = 0.7;
 const PASTE_YIELD_RING = 7;
 // deposit.wgsl PASTE_SPREAD
 const PASTE_SPREAD = 1.6;
+// deposit.wgsl: media meeting media
+const SINK_K = 0.85;
+const SCRATCH_K = 2.0;
+const SCRATCH_CAP_UM = 400;
+const SCRATCH_LIFT = 0.35;
+const WAX_SOLVE = 0.8;
+// ink_deposit.wgsl
+const INK_SHED = 0.85;
+const BURNISH_ROUGH = 0.25;
+const BURNISH_K = 0.08;
 const fract = (x: number) => x - Math.floor(x);
 /** WGSL round(): halves go to the even neighbour. */
 const roundEven = (x: number) => {
@@ -73,29 +101,6 @@ const smoothstep = (e0: number, e1: number, x: number) => {
 export const splatKernel = (t: number) => 1 - t * t;
 export const splatNorm = (r: number) => 1.5707963268 * r * r;
 export const grooveKernel = (t: number) => (1 - t) * (1 - t) * (1 - 4 * t);
-
-function hash21(x: number, y: number): number {
-  let qx = fract(x * 123.34);
-  let qy = fract(y * 456.21);
-  const d = qx * (qx + 45.32) + qy * (qy + 45.32);
-  qx += d;
-  qy += d;
-  return fract(qx * qy);
-}
-
-function vnoise(x: number, y: number): number {
-  const ix = Math.floor(x);
-  const iy = Math.floor(y);
-  const fx = x - ix;
-  const fy = y - iy;
-  const ux = fx * fx * (3 - 2 * fx);
-  const uy = fy * fy * (3 - 2 * fy);
-  const a = hash21(ix, iy);
-  const b = hash21(ix + 1, iy);
-  const c = hash21(ix, iy + 1);
-  const d = hash21(ix + 1, iy + 1);
-  return mix(mix(a, b, ux), mix(c, d, ux), uy);
-}
 
 /** substrate.wgsl xuan_fibres */
 function xuanFibres(fx: number, fy: number, seed: number): number {
@@ -352,8 +357,7 @@ export class CpuPipeline {
                 (0.8 + 0.4 * cloud),
             ),
           );
-        }
-        else {
+        } else {
           // Any other ground still has fibres under its size or gesso: ink feathers along them and
           // along the threads, only less than in paper made for it.
           const fib = Math.min(xuanFibres(fx, fy, seed), 1);
@@ -477,7 +481,9 @@ export class CpuPipeline {
         const hx = Math.min(this.w - 1, Math.max(0, Math.floor(g[o]!)));
         const hy = Math.min(this.h - 1, Math.max(0, Math.floor(g[o + 1]!)));
         const hq = hy * this.w + hx;
-        const under = Math.min(this.base[hq]!, this.height[hq]!) * this.phys[hq * 4]!;
+        const hereWet = liftWet(this.phys[hq * 4]!, this.phys[hq * 4 + 1]!);
+        const qWet = liftWet(this.phys[q * 4]!, this.phys[q * 4 + 1]!);
+        const under = Math.min(this.base[hq]!, this.height[hq]!) * hereWet;
         const r = stepLoad(
           st,
           preset,
@@ -487,13 +493,14 @@ export class CpuPipeline {
           {
             height: this.height[q]!,
             wet: this.phys[q * 4]!,
+            liftWet: qWet,
+            hold: filmHold(this.phys[hq * 4 + 1]!),
             pigment: [this.paint[q * 4]!, this.paint[q * 4 + 1]!, this.paint[q * 4 + 2]!],
             hiding: this.phys[q * 4 + 3]!,
             pickupCap:
-              (Math.max(this.height[q]! * this.phys[q * 4]!, under) * splatArea(g[o + 2]!) * 0.5) /
-              overlap,
+              (Math.max(this.height[q]! * qWet, under) * splatArea(g[o + 2]!) * 0.5) / overlap,
             underFilm: under,
-            hereFilm: this.height[hq]! * this.phys[hq * 4]!,
+            hereFilm: this.height[hq]! * hereWet,
             spread: splatArea(g[o + 2]!) / overlap,
             under: {
               pigment: [this.paint[hq * 4]!, this.paint[hq * 4 + 1]!, this.paint[hq * 4 + 2]!],
@@ -555,7 +562,6 @@ export class CpuPipeline {
     };
     // deposit.wgsl dry_grain
     const tooth = preset.tooth;
-    const dryness = Math.max(tooth, 0);
     const dryGrain = (px: number, py: number) => {
       if (tooth <= 0) return 0;
       const qx = px + 0.5,
@@ -572,10 +578,29 @@ export class CpuPipeline {
         const qy = Math.min(this.h - 1, Math.max(0, py + roundEven(Math.sin(ang) * 3)));
         sum += sH[qy * this.w + qx]!;
       }
-      const held = 1 - clamp01(this.sPhys[(py * this.w + px) * 4]! * 2.5);
+      const sq = (py * this.w + px) * 4;
+      const held = 1 - filmSoft(this.sPhys[sq]!, this.sPhys[sq + 1]!);
       return (
         Math.min(0.5, Math.max(-0.5, (sH[py * this.w + px]! - sum / 8) / RELIEF_REF_UM)) * held
       );
+    };
+    // deposit.wgsl: media meeting media, against the film this stroke met (read once per pixel from the
+    // snapshot and the stroke base).
+    const toolB = toolBinder(preset);
+    const inherit = toolB > 1.5;
+    const hard = preset.hardness ?? 0;
+    const sQ = this.sPhys;
+    const hPre = (q: number) => Math.min(this.base[q]!, sH[q]!);
+    const sinkAt = (q: number) => filmSoft(sQ[q * 4]!, sQ[q * 4 + 1]!) * smoothstep(4, 40, hPre(q));
+    const biteAt = (q: number) => {
+      if (inherit) return 1;
+      const hp = hPre(q);
+      const wax = waxOf(sQ[q * 4 + 1]!);
+      const oilWet = plastic(sQ[q * 4]!) * (1 - wax);
+      const s =
+        dustOf(toolB) * (0.95 * wax + 0.6 * oilWet) +
+        waxOf(toolB) * (0.5 * wax * smoothstep(20, 120, hp) + 0.35 * dustOf(sQ[q * 4 + 1]!));
+      return 1 - Math.min(0.9, Math.max(0, s * smoothstep(2, 20, hp)));
     };
     for (let s = 0; s < count; s++) {
       const o = s * SPLAT_FLOATS;
@@ -612,9 +637,11 @@ export class CpuPipeline {
           let cov = P[q * 4 + 3]!;
           const pick = pick0 * w;
           if (pick > 0) {
-            h = Math.max(Math.min(h, FILM_HOLD_UM), h - pick);
+            h = Math.max(Math.min(h, filmHold(Q[q * 4 + 1]!)), h - pick);
             cov = Math.min(cov, 1 - Math.exp(-h / kCov));
           }
+          const sink = sinkAt(q);
+          const dryness = Math.max(tooth, 0) * (1 - SINK_K * sink);
           const burial = clamp01(h / (2 * this.reliefUm + 1));
           const surfaceTop =
             mix(this.substrate[q * 4]!, 0.5, 0.7 * dryness) * (1 - burial) +
@@ -625,13 +652,14 @@ export class CpuPipeline {
           const band = (0.15 + 0.08 * Math.max(r - 1, 0)) * (1 + 2 * burial) * (1 + 0.4 * dryness);
           const gate = smoothstep(thr - band, thr + band, surfaceTop);
           const dep = Math.min(
-            dep0 * wp * gate * crumb(px, py, h, fill),
+            dep0 * wp * gate * biteAt(q) * crumb(px, py, h, fill),
             Math.max(0, MAX_FILM_UM - h),
           );
           if (dep > 0) {
             const hOld = h;
             const wetOld = Q[q * 4]!;
-            const mixDepth = wetOld * Math.min(hOld, dep * 1.5 + 4) * cov;
+            const solvent = bwet * (WAX_SOLVE * waxOf(Q[q * 4 + 1]!) + dustOf(Q[q * 4 + 1]!));
+            const mixDepth = Math.max(wetOld, solvent) * Math.min(hOld, dep * 1.5 + 4) * cov;
             let pig: RGB = [sout[s * 8]!, sout[s * 8 + 1]!, sout[s * 8 + 2]!];
             if (mixDepth > 1e-4)
               pig = this.pigment.mix([P[q * 4]!, P[q * 4 + 1]!, P[q * 4 + 2]!], mixDepth, pig, dep);
@@ -656,7 +684,11 @@ export class CpuPipeline {
             let wetNew = clamp01((wetOld * hOld + bwet * dep) / Math.max(h, 1e-4));
             if (hOld < 4) wetNew *= 1 - this.substrate[q * 4 + 1]! * 0.35;
             Q[q * 4] = wetNew;
-            Q[q * 4 + 1] = mix(0.92, 0.28, wetNew);
+            if (!inherit)
+              Q[q * 4 + 1] = Math.min(
+                1,
+                Math.max(-1, (Q[q * 4 + 1]! * hOld + toolB * dep) / Math.max(h, 1e-4)),
+              );
             Q[q * 4 + 2] = mix(Q[q * 4 + 2]!, preset.finish, dep / Math.max(h, 1e-4));
             Q[q * 4 + 3] = (filmHiding * hOld + bhide * dep) / Math.max(h, 1e-4);
           }
@@ -664,13 +696,27 @@ export class CpuPipeline {
             const gk = grooveK * force * Q[q * 4]! * Math.min(h, grooveCap);
             h = Math.max(0, h - gk * grooveKernel(t));
           }
+          // deposit.wgsl scratch and burnish
+          const cut = (hard * force * sink) / overlap;
+          if (hair && cut > 1e-4 && h > 1) {
+            const gs = SCRATCH_K * cut * Math.min(h, SCRATCH_CAP_UM);
+            h = Math.max(0, h - gs * grooveKernel(t));
+            h *= 1 - SCRATCH_LIFT * cut * splatKernel(t);
+            cov = Math.min(cov, 1 - Math.exp(-h / kCov));
+          }
+          if (hair && !inherit) {
+            const bk =
+              (BURNISH_K * hard * Math.min(force, 1) * waxOf(toolB) * waxOf(Q[q * 4 + 1]!)) /
+              overlap;
+            Q[q * 4 + 2] = mix(Q[q * 4 + 2]!, Math.min(Q[q * 4 + 2]!, BURNISH_ROUGH), bk);
+          }
           H[q] = h;
           P[q * 4 + 3] = cov;
         }
       }
     }
 
-    if (this.params.passes.displace) this.displace(g, count, dt, steps.length);
+    if (this.params.passes.displace) this.displace(g, count, dt, steps.length, preset.tooth);
     if (this.params.passes.paste) this.paste(g, count, preset);
     if (this.params.passes.mixwet) this.mixwet(g, count);
   }
@@ -707,7 +753,16 @@ export class CpuPipeline {
           if (t >= 1) continue;
           const q = py * this.w + px;
           const gate = smoothstep(thr - band, thr + band, this.substrate[q * 4]!);
-          this.wash.deposit(q, ((dep0 * splatKernel(t)) / norm) * gate, water, pig, hide, dense);
+          // ink_deposit.wgsl: a film that sheds water refuses most of the liquid.
+          const take = 1 - INK_SHED * waterResist(this.height[q]!, this.phys[q * 4 + 1]!);
+          this.wash.deposit(
+            q,
+            ((dep0 * splatKernel(t)) / norm) * gate * take,
+            water,
+            pig,
+            hide,
+            dense,
+          );
         }
       }
     }
@@ -755,12 +810,12 @@ export class CpuPipeline {
     this.snapshot();
     const sH = this.sHeight;
     const sQ = this.sPhys;
-    const plastic = (wet: number) => clamp01(wet * 2.5);
+    const soft = (q: number) => filmSoft(sQ[q * 4]!, sQ[q * 4 + 1]!);
     for (let py = by0; py <= by1; py++)
       for (let px = bx0; px <= bx1; px++) {
         const q = py * w + px;
         const hq = sH[q]!;
-        const k0 = LEVEL_UNDER_BRUSH * Math.min(fmax[q]!, 1) * plastic(sQ[q * 4]!);
+        const k0 = LEVEL_UNDER_BRUSH * Math.min(fmax[q]!, 1) * soft(q);
         if (k0 < 1e-3 || hq < 0.5) continue;
         let sum = 0;
         let ws = 0;
@@ -770,7 +825,7 @@ export class CpuPipeline {
             const qx = Math.min(w - 1, Math.max(0, px + Math.round(Math.cos(ang) * ring * 2)));
             const qy = Math.min(h - 1, Math.max(0, py + Math.round(Math.sin(ang) * ring * 2)));
             const qq = qy * w + qx;
-            const wq = plastic(sQ[qq * 4]!);
+            const wq = soft(qq);
             sum += sH[qq]! * wq;
             ws += wq;
           }
@@ -780,8 +835,9 @@ export class CpuPipeline {
       }
   }
 
-  private mobile(q: number, Q: Float32Array): number {
-    return clamp01(Q[q * 4]! * (1 - Q[q * 4 + 1]!));
+  /** displace.wgsl mobile_fraction */
+  private mobile(q: number, Q: Float32Array, tooth: number): number {
+    return filmMobile(Q[q * 4]!, Q[q * 4 + 1]!, tooth);
   }
 
   /* ---- paste.wgsl -------------------------------------------------- */
@@ -828,7 +884,6 @@ export class CpuPipeline {
     this.snapshot();
     const sH = this.sHeight,
       sQ = this.sPhys;
-    const plastic = (wet: number) => clamp01(wet * 2.5);
     const at = (x: number, y: number) =>
       Math.min(h - 1, Math.max(0, y)) * w + Math.min(w - 1, Math.max(0, x));
     const sigma = PASTE_REACH * 0.5;
@@ -866,7 +921,13 @@ export class CpuPipeline {
         let around = 0;
         for (let k = 0; k < 8; k++) {
           const a = (k * Math.PI * 2) / 8;
-          around += sH[at(px + roundEven(Math.cos(a) * PASTE_YIELD_RING), py + roundEven(Math.sin(a) * PASTE_YIELD_RING))]!;
+          around +=
+            sH[
+              at(
+                px + roundEven(Math.cos(a) * PASTE_YIELD_RING),
+                py + roundEven(Math.sin(a) * PASTE_YIELD_RING),
+              )
+            ]!;
         }
         const excess = top - around * 0.125 - PASTE_YIELD_UM;
         if (excess > 0) top -= excess * PASTE_SLUMP * contact;
@@ -875,12 +936,17 @@ export class CpuPipeline {
         const wet = clamp01((hn - hDry) / Math.max(hn, 1e-4));
         this.height[q] = hn;
         this.phys[q * 4] = wet;
-        this.phys[q * 4 + 1] = mix(0.92, 0.28, wet);
       }
   }
 
   /* ---- displace.wgsl ------------------------------------------------ */
-  private displace(g: Float32Array, count: number, dt: number, substeps: number): void {
+  private displace(
+    g: Float32Array,
+    count: number,
+    dt: number,
+    substeps: number,
+    tooth: number,
+  ): void {
     const { w, h } = this;
     this.velX.fill(0);
     this.velY.fill(0);
@@ -942,7 +1008,7 @@ export class CpuPipeline {
         const vx = this.velX[q]! / wsum;
         const vy = this.velY[q]! / wsum;
         const hq = sH[q]!;
-        const mob = this.mobile(q, sQ) * gain;
+        const mob = this.mobile(q, sQ, tooth) * gain;
         if (mob < 1e-3 || hq < 0.1) continue;
         // displace.wgsl: only the substeps that touched this pixel count.
         const contact = clamp01((this.subMax[q]! - this.subMin[q]! + 1) / Math.max(substeps, 1));
@@ -974,8 +1040,8 @@ export class CpuPipeline {
         const ps: RGB = [bl(sP, 0, 4), bl(sP, 1, 4), bl(sP, 2, 4)];
         const pa = bl(sP, 3, 4);
         const qsw = bl(sQ, 0, 4);
-        const qsv = bl(sQ, 1, 4);
-        const mobSrc = clamp01(qsw * (1 - qsv));
+        const qsb = bl(sQ, 1, 4);
+        const mobSrc = filmMobile(qsw, qsb, tooth);
         const hStatic = hq * (1 - mob);
         const hMobile = hs * mobSrc;
         let hNew = Math.min(hStatic + hMobile, Math.max(hq, hs));
@@ -997,7 +1063,14 @@ export class CpuPipeline {
         P[q * 4 + 3] = cov;
         H[q] = hNew;
         Q[q * 4] = wet;
-        Q[q * 4 + 1] = mix(0.92, 0.28, wet);
+        // displace.wgsl: the binder travels with the paint that moves.
+        Q[q * 4 + 1] = Math.min(
+          1,
+          Math.max(
+            -1,
+            (sQ[q * 4 + 1]! * hStatic + qsb * hMobile) / Math.max(hStatic + hMobile, 1e-4),
+          ),
+        );
       }
     }
   }
@@ -1054,7 +1127,7 @@ export class CpuPipeline {
           }
           lap += hn - hq;
         }
-        const mob = wet * (1 - sQ[q * 4 + 1]!);
+        const mob = wet * (1 - viscosity(wet));
         P[q * 4] = pig[0];
         P[q * 4 + 1] = pig[1];
         P[q * 4 + 2] = pig[2];
@@ -1077,10 +1150,13 @@ export class CpuPipeline {
       const wet0 = Q[q * 4]!;
       if (wet0 < 1e-4) continue;
       const tau = this.params.wetTau * (0.5 + this.height[q]! / 80);
-      const wet = wet0 * Math.exp(-seconds / Math.max(tau, 1));
+      // dry.wgsl: wax does not oxidise; a pastel film keeps WAX_TACK of its wetness.
+      const wet = Math.max(
+        wet0 * Math.exp(-seconds / Math.max(tau, 1)),
+        Math.min(wet0, WAX_TACK * waxOf(Q[q * 4 + 1]!)),
+      );
       const dried = wet0 - wet;
       Q[q * 4] = wet;
-      Q[q * 4 + 1] = mix(0.92, 0.28, wet);
       Q[q * 4 + 2] = Math.min(Q[q * 4 + 2]! + 0.1 * dried, 1);
     }
     this.docTime += seconds;
@@ -1259,8 +1335,7 @@ export class CpuPipeline {
         g = ny * 0.5 + 0.5;
         b = nz * 0.5 + 0.5;
       } else {
-        const grain =
-          hash2(q % this.w, Math.floor(q / this.w)) - 0.5;
+        const grain = hash2(q % this.w, Math.floor(q / this.w)) - 0.5;
         const roughPaint =
           Math.min(1, Math.max(0.22, finish)) *
           mix(1, 0.85, wet) *
