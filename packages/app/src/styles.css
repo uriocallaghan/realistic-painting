@@ -146,6 +146,13 @@ button {
   background: #0b0b0b;
 }
 
+.surface.panning {
+  cursor: grab;
+}
+.surface.panning:active {
+  cursor: grabbing;
+}
+
 .surface:focus-visible {
   outline: none;
 }
@@ -883,7 +890,7 @@ input[type='range']::-moz-range-thumb {
 }
 .tb-row {
   position: absolute;
-  inset: 12px 0 0;
+  inset: 0;
   display: flex;
   overflow-x: auto;
   overflow-y: hidden;
@@ -893,7 +900,7 @@ input[type='range']::-moz-range-thumb {
 /* The cases: capsules along the top of the box. A dot marks the case holding the tool in hand. */
 .tb-caps {
   position: absolute;
-  top: 10px;
+  top: 6px;
   left: 50%;
   transform: translateX(-50%);
   max-width: calc(100% - 20px);
@@ -939,15 +946,23 @@ input[type='range']::-moz-range-thumb {
   display: flex;
   flex: none;
 }
-/* A hairline between the Paint and Move paint compartments, in the middle of the gap. */
-.tb-grp + .tb-grp::before {
+/* A hairline between compartments, in the middle of the gap; a brighter, taller one between cases. */
+.tb-sep {
+  position: relative;
+  flex: none;
+}
+.tb-sep::before {
   content: '';
   position: absolute;
-  left: -11px;
-  top: 16px;
+  left: 50%;
+  top: 40%;
   bottom: 0;
   width: 1px;
-  background: rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.07);
+}
+.tb-sep.case::before {
+  top: 14px;
+  background: rgba(255, 255, 255, 0.16);
 }
 .tb-slot {
   position: relative;

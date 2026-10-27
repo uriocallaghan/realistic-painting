@@ -12,6 +12,7 @@ export function TopBar(p: {
   onExport: () => void;
   onDry: () => void;
   onMenu: () => void;
+  onNew: () => void;
   lightOpen: boolean;
   onLight: () => void;
 }) {
@@ -32,6 +33,25 @@ export function TopBar(p: {
           <span>
             {p.strokes} {p.strokes === 1 ? 'stroke' : 'strokes'}
           </span>
+        </button>
+        <span className="divider" />
+        <button
+          className="btn icon"
+          onClick={p.onNew}
+          aria-label="New painting"
+          title="New painting"
+          data-testid="new-painting"
+        >
+          <Icons.newCanvas />
+        </button>
+        <button
+          className="btn icon"
+          onClick={p.onExport}
+          aria-label="Export PNG"
+          title="Export PNG"
+          data-testid="export"
+        >
+          <Icons.export />
         </button>
       </div>
       <div className="group glass">
@@ -66,14 +86,6 @@ export function TopBar(p: {
         <span className="divider hide-phone" />
         <button className="btn icon hide-phone" onClick={p.onFit} aria-label="Fit canvas to screen">
           <Icons.fit />
-        </button>
-        <button
-          className="btn icon"
-          onClick={p.onExport}
-          aria-label="Export PNG"
-          data-testid="export"
-        >
-          <Icons.export />
         </button>
         <span className="divider" />
         <button

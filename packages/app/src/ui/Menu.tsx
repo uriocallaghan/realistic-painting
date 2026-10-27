@@ -54,12 +54,14 @@ export function Menu(p: {
   onDelete: (id: string) => Promise<void>;
   onRename: (title: string) => void;
   onClose: () => void;
+  /** Open straight on the new painting form (the top bar's New button). */
+  startNew?: boolean;
 }) {
   const spec = p.engine.doc.canvas;
   const [docs, setDocs] = useState<DocumentSummary[]>([]);
-  const [view, setView] = useState<'root' | 'new' | 'rename'>('root');
+  const [view, setView] = useState<'root' | 'new' | 'rename'>(p.startNew ? 'new' : 'root');
   const [info, setInfo] = useState(false);
-  const [title, setTitle] = useState(p.engine.doc.title);
+  const [title, setTitle] = useState(p.startNew ? 'Untitled Painting' : p.engine.doc.title);
   const desktop =
     typeof matchMedia === 'function' && matchMedia('(hover: hover) and (pointer: fine)').matches;
   const touch = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches;
@@ -387,11 +389,13 @@ export function Menu(p: {
                   <span>brush size</span>
                   <span>F</span>
                   <span>fit canvas</span>
-                  <span>two-finger scroll</span>
+                  <span>scroll · space drag</span>
                   <span>pan</span>
-                  <span>pinch · wheel · + / −</span>
+                  <span>pinch · ⌘scroll · ⌘+ / ⌘−</span>
                   <span>zoom</span>
-                  <span>⇧wheel</span>
+                  <span>⇧0 / ⇧1</span>
+                  <span>100% / fit</span>
+                  <span>⌥scroll</span>
                   <span>rotate</span>
                   <span>⌥drag · middle drag</span>
                   <span>pan</span>

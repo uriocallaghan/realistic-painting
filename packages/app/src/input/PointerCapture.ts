@@ -101,6 +101,8 @@ export class PointerCapture {
   palmWidth = 40;
   /** Device pixel ratio applied to the render surface. */
   dpr = 1;
+  /** Space is held: the mouse and the pen grab the canvas instead of painting. */
+  panMode = false;
   private painting: number | null = null;
   private paintingType = '';
   private strokeStart = 0;
@@ -294,6 +296,7 @@ export class PointerCapture {
   }
 
   private shouldPaint(e: PointerEvent): boolean {
+    if (this.panMode && e.pointerType !== 'touch') return false;
     if (e.pointerType === 'pen') return true;
     if (e.pointerType === 'mouse') return e.button === 0 && !e.altKey && !(e.buttons & 4);
     return this.fingerPaints && this.touches.size === 1;
@@ -468,7 +471,8 @@ export class PointerCapture {
       return;
     }
 
-    if (e.pointerType !== 'touch' && this.painting === null) this.cb.onHover?.(sx, sy, true);
+    if (e.pointerType !== 'touch' && this.painting === null)
+      this.cb.onHover?.(sx, sy, !this.panMode && !this.panDrag);
 
     const p = this.pending;
     if (p && p.id === e.pointerId) {
@@ -490,7 +494,7 @@ export class PointerCapture {
     }
 
     const d = this.panDrag;
-    if (d && (e.buttons || e.pointerType === 'touch')) {
+    if (d && (e.buttons || e.pointerType !== 'mouse')) {
       if (!d.moved && Math.hypot(sx - d.x, sy - d.y) > SLOP * this.dpr) {
         d.moved = true;
         this.setNavigating(true);
@@ -579,52 +583,54 @@ export class PointerCapture {
   }
 
   /**
-   * Trackpad: two-finger scroll pans, pinch zooms (browsers report a pinch as
-   * a wheel event with ctrlKey). A notched mouse wheel still zooms; ⌘/ctrl
-   * wheel zooms too, and ⇧ wheel rotates.
+   * Figma-style wheel. Two-finger scroll (or a mouse wheel) pans; ⇧ turns a
+   * vertical wheel into a horizontal pan. A trackpad pinch arrives as a wheel
+   * event with ctrlKey and follows the fingers 1:1; ⌘ / ctrl + wheel zooms too
+   * (glided when it comes from a notched wheel). ⌥ + wheel rotates.
    */
-  private onWheel = (e: WheelEvent): void => {
+  handleWheel = (e: WheelEvent): void => {
     e.preventDefault();
     const r = this.el.getBoundingClientRect();
     const sx = (e.clientX - r.left) * this.dpr;
     const sy = (e.clientY - r.top) * this.dpr;
     const v = this.cb.getView();
-    if (e.shiftKey) {
+    const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? r.height : 1;
+    let dx = e.deltaX * unit;
+    let dy = e.deltaY * unit;
+    if (e.altKey && !e.ctrlKey && !e.metaKey) {
       this.stopAnim();
-      this.cb.setView(this.clamp(rotateAbout(v, sx, sy, (e.deltaY || e.deltaX) * 0.002)));
+      this.cb.setView(this.clamp(rotateAbout(v, sx, sy, (dy || dx) * 0.002)));
       return;
     }
-    const notched = isMouseWheel(e);
-    if (notched) {
-      // One notch (~100 px, or 3 lines in Firefox) is about ×1.4, glided.
-      const px = e.deltaY * (e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? 800 : 1);
-      this.zoomBy(Math.exp(-Math.max(-300, Math.min(300, px)) * 0.0034), sx, sy);
+    if (e.ctrlKey || e.metaKey) {
+      if (isMouseWheel(e)) {
+        // One notch (~100 px) is about ×1.4, glided; fast spins stack.
+        this.zoomBy(Math.exp(-Math.max(-300, Math.min(300, dy)) * 0.0034), sx, sy);
+        return;
+      }
+      // Trackpad pinch: Chromium reports deltaY = −100·ln(finger scale), so
+      // exp(−deltaY / 100) keeps the canvas point under the fingers exactly.
+      this.stopAnim();
+      const d = Math.max(-50, Math.min(50, dy));
+      this.cb.setView(this.clamp(zoomAbout(v, sx, sy, Math.exp(-d / 100))));
       return;
+    }
+    if (e.shiftKey && dx === 0) {
+      dx = dy;
+      dy = 0;
     }
     this.stopAnim();
-    if (e.ctrlKey || e.metaKey) {
-      // Trackpad pinch: small continuous deltas, applied directly so the canvas
-      // tracks the fingers. Capped per event so a coarse burst cannot jump.
-      const d = Math.max(-60, Math.min(60, e.deltaY));
-      this.cb.setView(this.clamp(zoomAbout(v, sx, sy, Math.exp(-d * 0.02))));
-      return;
-    }
-    const line = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? r.height : 1;
-    this.cb.setView(
-      this.clamp({
-        ...v,
-        tx: v.tx - e.deltaX * line * this.dpr,
-        ty: v.ty - e.deltaY * line * this.dpr,
-      }),
-    );
+    this.cb.setView(this.clamp({ ...v, tx: v.tx - dx * this.dpr, ty: v.ty - dy * this.dpr }));
   };
+  private onWheel = (e: WheelEvent): void => this.handleWheel(e);
 
-  /** Safari / Chromium only: pinch on a Mac trackpad when no fingers are on the canvas. */
+  /** Safari only: a pinch on a Mac trackpad, 1:1 with the fingers (no ctrl-wheel there). */
   private pinch: { scale: number; x: number; y: number } | null = null;
   private onGestureStart = (e: Event): void => {
     e.preventDefault();
     if (this.touches.size) return;
     const g = e as Event & { clientX: number; clientY: number };
+    this.stopAnim();
     this.pinch = { scale: 1, x: g.clientX, y: g.clientY };
   };
   private onGestureChange = (e: Event): void => {
@@ -632,8 +638,7 @@ export class PointerCapture {
     if (!this.pinch || this.touches.size) return;
     const g = e as Event & { scale: number };
     const r = this.el.getBoundingClientRect();
-    // Safari reports the finger spread 1:1; amplify it to match the wheel pinch.
-    const factor = Math.pow(g.scale / this.pinch.scale, 1.6);
+    const factor = g.scale / this.pinch.scale;
     this.pinch.scale = g.scale;
     this.cb.setView(
       this.clamp(
@@ -655,6 +660,8 @@ export class PointerCapture {
  */
 function isMouseWheel(e: WheelEvent): boolean {
   if (e.deltaMode !== 0) return true;
+  // macOS Chromium: whole 40 px ticks per notch, never fractional.
+  if (e.deltaX === 0 && Math.abs(e.deltaY) >= 40 && Number.isInteger(e.deltaY / 40)) return true;
   const wd = (e as WheelEvent & { wheelDeltaY?: number }).wheelDeltaY ?? 0;
   return e.deltaX === 0 && wd !== 0 && wd % 120 === 0 && Math.abs(wd) !== Math.abs(e.deltaY) * 3;
 }

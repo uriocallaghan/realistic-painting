@@ -49,6 +49,15 @@ const DRY_SECONDS = 86400;
 const PENCIL_KEY = 'linseed.pencilSeen';
 const FINGER_KEY = 'linseed.fingerPaints';
 const DPR_CAP = 2;
+
+function isTyping(t: EventTarget | null): boolean {
+  return (
+    t instanceof HTMLInputElement ||
+    t instanceof HTMLTextAreaElement ||
+    t instanceof HTMLSelectElement ||
+    (t instanceof HTMLElement && t.isContentEditable)
+  );
+}
 const HINT_KEY = 'linseed.gestureHint.v1';
 /** Panels are bottom sheets at phone widths. */
 const isPhone = () => matchMedia('(max-width: 720px)').matches;
@@ -63,7 +72,8 @@ function loadBrush(): BrushState {
     const old = localStorage.getItem(OLD_BRUSH_KEY);
     if (old) {
       const b = JSON.parse(old) as BrushState;
-      if (BRUSHES.some((x) => x.id === b.brushId)) return { ...b, size: brushById(b.brushId).defaultSize };
+      if (BRUSHES.some((x) => x.id === b.brushId))
+        return { ...b, size: brushById(b.brushId).defaultSize };
     }
   } catch {
     /* ignore */
@@ -133,6 +143,7 @@ export function Studio({
     if (brushById(brush.brushId).loadsPaint) lastPaintBrush.current = brush.brushId;
   }, [brush.brushId]);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [menuNew, setMenuNew] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [, bump] = useState(0);
   const [lab, setLab] = useState(
@@ -491,7 +502,21 @@ export function Studio({
     });
     cap.dpr = Math.min(DPR_CAP, window.devicePixelRatio || 1);
     captureRef.current = cap;
+    // A pinch (ctrl-wheel) over the floating chrome still zooms the canvas,
+    // never the page; Safari's own page zoom is switched off.
+    const ac = new AbortController();
+    const opts = { passive: false, signal: ac.signal };
+    window.addEventListener(
+      'wheel',
+      (e) => {
+        if (e.target !== c && (e.ctrlKey || e.metaKey)) cap.handleWheel(e);
+      },
+      opts,
+    );
+    for (const t of ['gesturestart', 'gesturechange', 'gestureend'])
+      document.addEventListener(t, (e) => e.target !== c && e.preventDefault(), opts);
     return () => {
+      ac.abort();
       cap.destroy();
       captureRef.current = null;
     };
@@ -535,7 +560,29 @@ export function Studio({
       // Typing in a text field (painting title, hex colour) is not a shortcut.
       if (e.target instanceof HTMLInputElement && e.target.type === 'text') return;
       const meta = e.metaKey || e.ctrlKey;
-      if (meta && e.key.toLowerCase() === 'z') {
+      const cap = captureRef.current;
+      if (
+        meta &&
+        (e.key === '=' || e.key === '+' || e.key === '-' || e.key === '_' || e.key === '0')
+      ) {
+        // ⌘+ / ⌘− / ⌘0 zoom the canvas, not the page.
+        e.preventDefault();
+        if (e.key === '0') fitSmooth();
+        else cap?.zoomBy(e.key === '-' || e.key === '_' ? 1 / 1.5 : 1.5);
+      } else if (e.shiftKey && !meta && (e.code === 'Digit0' || e.code === 'Digit1')) {
+        // ⇧0 actual pixels, ⇧1 fit (Figma).
+        e.preventDefault();
+        if (e.code === 'Digit1') fitSmooth();
+        else if (cap)
+          cap.zoomBy(Math.min(DPR_CAP, window.devicePixelRatio || 1) / engine.view.scale);
+      } else if (e.code === 'Space' && !meta && !isTyping(e.target)) {
+        // Hold space and drag to pan.
+        e.preventDefault();
+        if (cap && !cap.panMode) {
+          cap.panMode = true;
+          canvasRef.current?.classList.add('panning');
+        }
+      } else if (meta && e.key.toLowerCase() === 'z') {
         e.preventDefault();
         if (e.shiftKey) engine.redo();
         else engine.undo();
@@ -570,9 +617,22 @@ export function Studio({
           }));
       }
     };
+    const endPan = () => {
+      if (captureRef.current) captureRef.current.panMode = false;
+      canvasRef.current?.classList.remove('panning');
+    };
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.code === 'Space') endPan();
+    };
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [engine, fitSmooth, setBrush]);
+    window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', endPan);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', endPan);
+    };
+  }, [engine, fitSmooth, setBrush, canvasRef]);
 
   const setViewMode = useCallback(
     (m: ViewMode) => {
@@ -712,7 +772,14 @@ export function Studio({
         onExport={onExport}
         onDry={onDry}
         onMenu={() => {
-          setMenuOpen((v) => !v);
+          setMenuNew(false);
+          setMenuOpen((v) => !v || menuNew);
+          setInspector(null);
+          setEditing(null);
+        }}
+        onNew={() => {
+          setMenuNew(true);
+          setMenuOpen((v) => !v || !menuNew);
           setInspector(null);
           setEditing(null);
         }}
@@ -729,6 +796,8 @@ export function Studio({
       />
       {menuOpen && (
         <Menu
+          key={menuNew ? 'new' : 'root'}
+          startNew={menuNew}
           engine={engine}
           persistence={persistence}
           fingerPaints={fingerPaints}
