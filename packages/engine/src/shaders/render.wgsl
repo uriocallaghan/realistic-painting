@@ -182,6 +182,24 @@ fn fs_main(in: VSOut) -> @location(0) vec4f {
   return vec4f(srgb(col), 1.0);
 }
 
+// A layer's film colour and coverage at uv, filtered by coverage: bare texels
+// hold no colour (black), and blending them in plainly would ring every hard
+// edge (a fixed ink stain) with a dark line one canvas pixel wide.
+fn film_sample(uv: vec2f, slot: i32) -> vec4f {
+  let f = fract(uv * vec2f(textureDimensions(paintTex)) - 0.5);
+  // textureGather order: (0,1), (1,1), (1,0), (0,0)
+  let w = vec4f((1.0 - f.x) * f.y, f.x * f.y, f.x * (1.0 - f.y), (1.0 - f.x) * (1.0 - f.y));
+  let a = textureGather(3, paintTex, samp, uv, slot);
+  let wa = w * clamp(a, vec4f(0.0), vec4f(1.0));
+  let cov = wa.x + wa.y + wa.z + wa.w;
+  if (cov <= 1e-5) { return vec4f(0.0); }
+  let rgb = vec3f(
+    dot(wa, textureGather(0, paintTex, samp, uv, slot)),
+    dot(wa, textureGather(1, paintTex, samp, uv, slot)),
+    dot(wa, textureGather(2, paintTex, samp, uv, slot))) / cov;
+  return vec4f(rgb, dot(w, a));
+}
+
 // Linear colour of the studio at canvas point c (normals mode: the encoded normal).
 fn surface_color(c: vec2f) -> vec3f {
   let inside = c.x >= 0.0 && c.y >= 0.0 && c.x < U.canvas.x && c.y < U.canvas.y;
@@ -213,7 +231,7 @@ fn surface_color(c: vec2f) -> vec3f {
   var water = 0.0;
   for (var i = 0u; i < min(S.info.x, MAX_LAYERS); i = i + 1u) {
     let slot = stack_slot(S, i);
-    let lp = textureSampleLevel(paintTex, samp, uv, slot, 0.0);
+    let lp = film_sample(uv, slot);
     let lq = textureSampleLevel(physTex, samp, uv, slot, 0.0);
     let lh = textureLoad(heightTex, hpx, slot, 0).r;
     let a = clamp(lp.a, 0.0, 1.0) * stack_weight(S, i);
