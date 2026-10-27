@@ -197,6 +197,8 @@ struct Dock: View {
    * tones is on the brush, so the bar does not drift tone by tone.
    */
   @State private var kept: (id: String, hex: String)? = nil
+  /** Which ends of the swatch strip have colours scrolled out of sight (they fade there). */
+  @State private var hidden = StripEdges()
 
   private var hasSecond: Bool { brush.load.secondary != nil }
 
@@ -344,6 +346,15 @@ struct Dock: View {
       }
       .scrollIndicators(.hidden)
       .scrollBounceBehavior(.basedOnSize)
+      .onScrollGeometryChange(for: StripEdges.self) { g in
+        StripEdges(
+          leading: g.contentOffset.x > 1,
+          trailing: g.contentOffset.x + g.containerSize.width < g.contentSize.width - 1)
+      } action: { _, edges in
+        withAnimation(.easeOut(duration: Theme.tFast)) { hidden = edges }
+      }
+      // A soft edge where colours run on out of sight, instead of a hard cut through a swatch.
+      .mask { StripFade(edges: hidden) }
       .padding(.vertical, -7)
       .frame(maxWidth: natural)
       .opacity(preset.loadsPaint ? 1 : 0.4)
@@ -382,5 +393,26 @@ struct Dock: View {
     .accessibilityLabel("Palettes (\(palette.name))")
     .accessibilityAddTraits(on ? .isSelected : [])
     .help(palette.name)
+  }
+}
+
+struct StripEdges: Equatable {
+  var leading = false
+  var trailing = false
+}
+
+/** Opaque in the middle, fading to clear over 28 pt at an end that has more colours beyond it. */
+private struct StripFade: View {
+  var edges: StripEdges
+  private let fade: CGFloat = 28
+
+  var body: some View {
+    HStack(spacing: 0) {
+      LinearGradient(colors: [.black.opacity(edges.leading ? 0 : 1), .black], startPoint: .leading, endPoint: .trailing)
+        .frame(width: fade)
+      Color.black
+      LinearGradient(colors: [.black, .black.opacity(edges.trailing ? 0 : 1)], startPoint: .leading, endPoint: .trailing)
+        .frame(width: fade)
+    }
   }
 }

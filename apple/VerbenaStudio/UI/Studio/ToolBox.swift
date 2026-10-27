@@ -77,12 +77,18 @@ struct ToolIcon: View {
     let art = toolArt(id, 60 * s, crop, true, loadOf(id))
     let w = 60 * s
     let h = artHeight(60 * s, crop)
-    ArtImg(art: art, hex: hex)
-      .frame(width: w, height: h)
-      // transform: rotate(-90deg); transform-origin: 0 0 — the frame's top edge comes to lie along the left.
-      .rotationEffect(.degrees(-90), anchor: .topLeading)
-      .offset(x: left + (L.phone ? -24 : 0), y: 26 + 30 * s)
-      .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    // CSS: left/top place the frame's top-left corner, then rotate(-90deg) about it (transform-origin 0 0), so
+    // the drawing lies on its side across x ∈ [left, left + h], y ∈ [top − w, top]. Rotating about the centre
+    // inside an h × w box lays out exactly that rectangle, which is then placed at its top-left corner.
+    let top = 26 + 30 * s
+    Color.clear
+      .overlay(alignment: .topLeading) {
+        ArtImg(art: art, hex: hex)
+          .frame(width: w, height: h)
+          .rotationEffect(.degrees(-90))
+          .frame(width: h, height: w)
+          .offset(x: left + (L.phone ? -24 : 0), y: top - w)
+      }
   }
 }
 
