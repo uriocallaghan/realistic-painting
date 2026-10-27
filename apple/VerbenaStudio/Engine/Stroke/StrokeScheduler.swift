@@ -33,7 +33,7 @@ final class StrokeScheduler {
   private var last: StrokeSample? = nil
   private var carry: Double = 0
   private var lastT: Double = 0
-  let opts: SchedulerOptions
+  var opts: SchedulerOptions
 
   /** `Partial<SchedulerOptions>`: omitted fields take the defaults (spacing 0.75 px, 96 per frame). */
   init(spacing: Double? = nil, maxPerFrame: Int? = nil) {

@@ -121,22 +121,25 @@ struct GalleryView: View {
     #else
     .onKeyPress(keys: [.delete, .deleteForward]) { _ in deleteKey() ? .handled : .ignored }
     #endif
-    .alert("Rename painting", isPresented: renamingBinding) {
+    // `presenting:` hands each button the painting it was opened for: dismissing clears `renaming` /
+    // `pendingDeletion` before a button's action runs, so reading them there would find nil and do nothing.
+    .alert("Rename painting", isPresented: renamingBinding, presenting: renaming) { doc in
       TextField("Title", text: $renameText)
-      Button("Cancel", role: .cancel) { renaming = nil }
+        .autocorrectionDisabled()  // a title is a name: autocorrect would "fix" it on Rename
+      Button("Cancel", role: .cancel) {}
       Button("Rename") {
-        if let doc = renaming { Task { await library.rename(doc.id, to: renameText) } }
-        renaming = nil
+        let title = renameText
+        Task { await library.rename(doc.id, to: title) }
       }
       .keyboardShortcut(.defaultAction)
     }
     .confirmationDialog(
       "Delete “\(library.pendingDeletion?.title ?? "")”?",
-      isPresented: deletionBinding, titleVisibility: .visible
-    ) {
-      Button("Delete", role: .destructive) { Task { await library.confirmDelete() } }
-      Button("Cancel", role: .cancel) { library.pendingDeletion = nil }
-    } message: {
+      isPresented: deletionBinding, titleVisibility: .visible, presenting: library.pendingDeletion
+    ) { doc in
+      Button("Delete", role: .destructive) { Task { await library.delete(doc.id) } }
+      Button("Cancel", role: .cancel) {}
+    } message: { _ in
       Text(library.iCloudStatus == .off
         ? "The painting will be removed from this device. This can’t be undone."
         : "The painting will be removed from iCloud and all your devices. This can’t be undone.")

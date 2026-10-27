@@ -26,7 +26,9 @@ func composeGesture(
   let ds = d1 / d0
   let a0 = atan2(p2.y - p1.y, p2.x - p1.x)
   let a1 = atan2(q2.y - q1.y, q2.x - q1.x)
-  let dth = a1 - a0
+  // Brought back into −π…π: when the line between the fingers crosses ±π, a1 − a0 jumps by 2π and a plain
+  // pinch would latch a rotation (the web's gestureMath.ts has the same gap).
+  let dth = atan2(sin(a1 - a0), cos(a1 - a0))
   let mp = Pt(x: (p1.x + p2.x) / 2, y: (p1.y + p2.y) / 2)
   let mq = Pt(x: (q1.x + q2.x) / 2, y: (q1.y + q2.y) / 2)
   let scale = min(scaleRange.1, max(scaleRange.0, view.scale * ds))

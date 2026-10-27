@@ -190,6 +190,7 @@ private struct LayerTools: View {
         if renaming {
           TextField(String(localized: "Layer name"), text: $name)
             .textFieldStyle(.plain)
+            .autocorrectionDisabled()
             .font(Theme.font(14))
             .foregroundStyle(Theme.text)
             .focused($focused)
@@ -202,6 +203,7 @@ private struct LayerTools: View {
               if !f && renaming {
                 engine.updateLayer(layer.id, name: name)
                 renaming = false
+                NotificationCenter.default.post(name: .studioTakeFocus, object: nil)
               }
             }
             #if os(macOS)

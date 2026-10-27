@@ -1,8 +1,14 @@
 import SwiftUI
+#if os(macOS)
+  import AppKit
+#endif
 
 @main
 struct VerbenaStudioApp: App {
   @State private var app = AppModel()
+  #if os(macOS)
+  @NSApplicationDelegateAdaptor private var delegate: AppDelegate
+  #endif
 
   var body: some Scene {
     WindowGroup {
@@ -10,6 +16,7 @@ struct VerbenaStudioApp: App {
         .preferredColorScheme(.dark)
         #if os(macOS)
         .frame(minWidth: 720, minHeight: 540)
+        .onAppear { delegate.app = app }
         #endif
     }
     #if os(macOS)
@@ -81,16 +88,39 @@ final class AppModel {
     Task { await closeStudioAndWait() }
   }
 
+  /** True while the open painting is being written before it closes: the studio takes no more input. */
+  private(set) var closing = false
+
   private func closeStudioAndWait() async {
-    guard let s = studio else { return }
-    s.backgrounded()
-    await s.engine.saveNow()
+    guard let s = studio, !closing else { return }
+    closing = true
+    defer { closing = false }
+    s.endInput()
+    // Everything reaches the disk before the engine (and the tile saves it still has queued) goes away.
+    await s.engine.flush()
     withAnimation(Theme.springSoft) { studio = nil }
     s.destroy()
     s.engine.destroy()
     await library.refresh()
   }
 }
+
+#if os(macOS)
+/** ⌘Q waits until the open painting is on disk. */
+final class AppDelegate: NSObject, NSApplicationDelegate {
+  weak var app: AppModel?
+
+  func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+    guard let studio = app?.studio else { return .terminateNow }
+    Task { @MainActor in
+      studio.endInput()
+      await studio.engine.flush()
+      sender.reply(toApplicationShouldTerminate: true)
+    }
+    return .terminateLater
+  }
+}
+#endif
 
 struct AppError: Error {
   let message: String
@@ -105,6 +135,7 @@ struct AppRoot: View {
       Theme.bg.ignoresSafeArea()
       if let studio = app.studio {
         StudioView(model: studio, keyboardShortcuts: false)
+          .allowsHitTesting(!app.closing)
           #if os(iOS)
           // The studio is full screen like the installed web app: the top bar sits where the clock was.
           .statusBarHidden(true)

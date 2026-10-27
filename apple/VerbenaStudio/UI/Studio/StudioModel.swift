@@ -246,9 +246,15 @@ final class StudioModel {
   }
 
   /** Take up another tool, keeping the size when it fits the new tool's range. */
+  /** The tool in hand before the current one: an Apple Pencil double tap goes back to it. */
+  private(set) var previousTool: String?
+
   func pickTool(_ id: String) {
     let b = brushById(id)
-    if id != brush.brushId { Haptics.select() }
+    if id != brush.brushId {
+      Haptics.select()
+      previousTool = brush.brushId
+    }
     setBrush { cur in
       // Within a case the size carries over; a pencil taken after a brush starts at a pencil's size.
       let same = BRUSHES.first { $0.id == cur.brushId }?.collection == b.collection
@@ -316,6 +322,10 @@ final class StudioModel {
     offs.append(
       engine.on(.storageFull) { [weak self] in
         self?.showToast("Local storage is full — the painting may not be saved. Delete old paintings.")
+      })
+    offs.append(
+      engine.on(.saveFailed) { [weak self] in
+        self?.showToast("Couldn’t save the latest changes — they’ll be retried with your next stroke.")
       })
   }
 
@@ -447,7 +457,47 @@ final class StudioModel {
         el.y = sy / dpr - d / 2
       }
     }
-    return PointerCapture(cb)
+    // Apple Pencil: the brush ring follows the predicted tip while painting, so it doesn't trail the pencil.
+    cb.onPredict = { [weak self] sx, sy in
+      guard let self else { return }
+      let el = self.cursor
+      let dpr = self.capture.dpr
+      el.x = sx / dpr - el.d / 2
+      el.y = sy / dpr - el.d / 2
+    }
+    // Double tap (Pencil 2 / Pro) and squeeze (Pro) do what the user chose in Settings › Apple Pencil.
+    cb.onPencilTap = { [weak self] _ in self?.pencilAction(PointerCapture.preferredTapAction) }
+    cb.onPencilSqueeze = { [weak self] phase, _ in
+      if phase == .ended { self?.pencilAction(PointerCapture.preferredSqueezeAction) }
+    }
+    let capture = PointerCapture(cb)
+    // Rolling an Apple Pencil Pro turns the brush with it (a flat brush's edge follows the barrel).
+    capture.barrelRoll = true
+    return capture
+  }
+
+  /**
+   * An Apple Pencil gesture, as the system setting asks: the eraser is the rag (it wipes back to the canvas),
+   * "previous tool" swaps with the last tool in hand, the colour palette opens the palettes and the
+   * attributes / contextual palette open the tool box. Tapping again toggles back.
+   */
+  func pencilAction(_ action: PencilPreferredAction) {
+    switch action {
+    case .switchEraser:
+      if brush.brushId == "rag" {
+        pickTool(previousTool ?? "hog-flat")
+      } else {
+        pickTool("rag")
+      }
+    case .switchPrevious:
+      if let prev = previousTool { pickTool(prev) }
+    case .showColorPalette:
+      inspector = inspector == .palettes ? nil : .palettes
+    case .showInkAttributes, .showContextualPalette:
+      inspector = inspector == .brush ? nil : .brush
+    case .ignore, .runSystemShortcut:
+      break
+    }
   }
 
   // MARK: keyboard
@@ -479,6 +529,7 @@ final class StudioModel {
   func pickToolNumber(_ n: Int) {
     guard n >= 1, n <= BRUSHES.count else { return }
     let b = BRUSHES[n - 1]
+    if b.id != brush.brushId { previousTool = brush.brushId }
     setBrush { cur in
       cur.with {
         $0.brushId = b.id
@@ -538,10 +589,32 @@ final class StudioModel {
   // MARK: app lifecycle
 
   /** Save when backgrounded. */
-  func backgrounded() {
+  /** Ends whatever the hands were doing: a stroke in progress, a space-pan. */
+  func endInput() {
     setPanMode(false)
     if engine.isPainting { engine.endStroke() }
-    Task { await engine.saveNow() }
+  }
+
+  /**
+   * The app left the foreground: write everything now. On iOS a background assertion keeps the app running
+   * until the paint is on disk, instead of being suspended halfway through the save.
+   */
+  func backgrounded() {
+    endInput()
+    let engine = engine
+    #if os(iOS)
+      var task = UIBackgroundTaskIdentifier.invalid
+      task = UIApplication.shared.beginBackgroundTask(withName: "Save painting") {
+        UIApplication.shared.endBackgroundTask(task)
+        task = .invalid
+      }
+      Task { @MainActor in
+        await engine.flush()
+        if task != .invalid { UIApplication.shared.endBackgroundTask(task) }
+      }
+    #else
+      Task { await engine.flush() }
+    #endif
   }
 
   // MARK: actions (top bar, menu)
@@ -553,8 +626,8 @@ final class StudioModel {
     Task { @MainActor in
       do {
         let px = await engine.exportPixels()
-        try await exportPng(px, "\(name.isEmpty ? "linseed" : name).png")
-        showToast("Exported")
+        // Only when the image went somewhere: cancelling the share sheet or save panel says nothing.
+        if try await exportPng(px, "\(name.isEmpty ? "painting" : name).png") { showToast("Exported") }
       } catch {
         print(error)
         showToast("Export failed")

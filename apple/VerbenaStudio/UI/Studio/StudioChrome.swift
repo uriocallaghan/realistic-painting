@@ -287,6 +287,7 @@ struct StudioSheet<Header: View, Content: View>: View {
   @Environment(\.studioLayout) private var L
   @State private var dragY: CGFloat = 0
   @State private var dragging = false
+  @State private var dismissing = false
   @State private var sheetH: CGFloat = 0
   @State private var peeking = false
 
@@ -407,6 +408,7 @@ struct StudioSheet<Header: View, Content: View>: View {
   private var dismissDrag: some Gesture {
     DragGesture(minimumDistance: 6, coordinateSpace: .global)
       .onChanged { v in
+        if dismissing { return }
         dragging = true
         let dy = v.translation.height
         // Follow the finger down; resist going up.
@@ -415,12 +417,14 @@ struct StudioSheet<Header: View, Content: View>: View {
         withTransaction(t) { dragY = dy > 0 ? dy : dy * 0.12 }
       }
       .onEnded { v in
+        if dismissing { return }
         dragging = false
         let dy = v.translation.height
         // px per ms, as the web measures it
         let speed = v.velocity.height / 1000
         let h = sheetH
         if speed > 0.5 || (dy > 0 && dy > h * 0.3) {
+          dismissing = true
           withAnimation(Theme.outCurve(Self.dismissMs)) { dragY = h }
           DispatchQueue.main.asyncAfter(deadline: .now() + Self.dismissMs - 0.04) { onClose() }
         } else {

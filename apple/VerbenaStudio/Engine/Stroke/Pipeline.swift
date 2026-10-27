@@ -731,6 +731,7 @@ final class Pipeline {
               let x = Double(g[o]) - rx
               let y = Double(g[o + 1]) - ry
               let r = Double(g[o + 2]) * 1.6 + 0.5
+              if !(x.isFinite && y.isFinite && r.isFinite) { continue }  // as JS: no cells, no trap
               let cx0 = max(0, Int(((x - r) / cs).rounded(.down)))
               let cy0 = max(0, Int(((y - r) / cs).rounded(.down)))
               let cx1 = min(cols - 1, Int(((x + r) / cs).rounded(.down)))
@@ -752,6 +753,7 @@ final class Pipeline {
               let x = Double(g[o]) - rx
               let y = Double(g[o + 1]) - ry
               let r = Double(g[o + 2]) * 1.6 + 0.5
+              if !(x.isFinite && y.isFinite && r.isFinite) { continue }  // as JS: no cells, no trap
               let cx0 = max(0, Int(((x - r) / cs).rounded(.down)))
               let cy0 = max(0, Int(((y - r) / cs).rounded(.down)))
               let cx1 = min(cols - 1, Int(((x + r) / cs).rounded(.down)))

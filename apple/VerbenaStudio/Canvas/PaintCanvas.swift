@@ -118,6 +118,8 @@ final class CanvasSurface {
 
   /** Studio.tsx `resize()`: size the drawable to the view at min(DPR_CAP, native scale). */
   func layout(points size: CGSize, nativeScale: Double) {
+    // Before the view has its size: fitting the painting to a 1×1 surface would leave it tiny.
+    guard size.width > 0, size.height > 0 else { return }
     let dpr = min(PaintCanvas.DPR_CAP, nativeScale > 0 ? nativeScale : 1)
     let w = max(1, Int((Double(size.width) * dpr).rounded()))
     let h = max(1, Int((Double(size.height) * dpr).rounded()))

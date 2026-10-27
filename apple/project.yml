@@ -93,6 +93,8 @@ targets:
             LSItemContentTypes: [com.oriolocallaghan.verbena.painting]
             LSTypeIsPackage: true
         LSSupportsOpeningDocumentsInPlace: true
+        # The share sheet's Save Image writes an exported painting to Photos: without this key it crashes.
+        NSPhotoLibraryAddUsageDescription: Verbena Studio saves the paintings you export to your photo library.
         UIFileSharingEnabled: true
     settings:
       base:

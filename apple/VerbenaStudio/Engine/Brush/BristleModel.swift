@@ -674,6 +674,8 @@ func contactOverlap(_ geom: [Float], _ count: Int) -> Double {
       let y = Double(g[o + 1])
       let r = Double(g[o + 2])
       area += splatArea(r)
+      // JS skips a NaN/infinite splat (its loop bounds compare false); Int() of one would trap.
+      if !(x.isFinite && y.isFinite && r.isFinite) { continue }
       let cx0 = Int(floor((x - r) / 2))
       let cx1 = Int(floor((x + r) / 2))
       let cy0 = Int(floor((y - r) / 2))

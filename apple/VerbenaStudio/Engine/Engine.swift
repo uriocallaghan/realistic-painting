@@ -62,6 +62,8 @@ struct StrokeStart {
 
 enum EngineEvent: Hashable {
   case change, lost, recovered, saved, storageFull
+  /** A document or tile save failed for a reason other than a full disk (iCloud, coordination, I/O). */
+  case saveFailed
 }
 
 /** Engine.probe: one pixel's physical state. */
@@ -155,6 +157,20 @@ final class Engine {
     frameTimes.reserveCapacity(256)
     assignSlots()
     watchLost(backend)
+    // iCloud turned off or on under an open painting: its package now lives elsewhere, so write all of it
+    // again there (otherwise only tiles painted from now on would reach the new store).
+    storeOff = persistence?.observe { [weak self] e in
+      guard case .storeMoved = e else { return }
+      Task { @MainActor in self?.resaveEverything() }
+    }
+  }
+
+  private var storeOff: (() -> Void)?
+
+  private func resaveEverything() {
+    if destroyed { return }
+    for (slot, tiles) in painted where !tiles.isEmpty { persistTiles(Array(tiles), slot) }
+    scheduleDocSave()
   }
 
   private func watchLost(_ backend: MetalBackend) {
@@ -219,6 +235,8 @@ final class Engine {
     if lostReason == nil || destroyed { return false }
     do {
       let old = backend
+      // The old device's handlers must not report it lost again once its work drains.
+      old.destroy()
       let backend = try MetalBackend.create()
       backend.currentDrawable = old.currentDrawable
       self.backend = backend
@@ -298,12 +316,9 @@ final class Engine {
     var p = pipeline.params
     patch(&p)
     pipeline.params = p
-    // StrokeScheduler.opts is immutable in Swift: a scheduler with the new options takes over the queue's role.
-    if scheduler.opts.spacing != p.spacing || scheduler.opts.maxPerFrame != p.maxSubstepsPerFrame {
-      if scheduler.pending == 0 {
-        scheduler = StrokeScheduler(spacing: p.spacing, maxPerFrame: p.maxSubstepsPerFrame)
-      }
-    }
+    // As the TS: the options change in place, the queue (last sample, carry) carries on mid-stroke.
+    scheduler.opts.spacing = p.spacing
+    scheduler.opts.maxPerFrame = p.maxSubstepsPerFrame
   }
 
   var pigmentModel: PigmentModel { pipeline.pigmentModel }
@@ -520,9 +535,8 @@ final class Engine {
     activePreset = preset
     pipeline.beginStroke(preset, size, bristleState(preset, size, start.load), seed)
     // Thick hairs need fewer substeps: keep the per-hair overlap, not the px step.
-    // (scheduler.opts.spacing = …; scheduler.reset() — the Swift options are immutable, so a fresh scheduler.)
-    scheduler = StrokeScheduler(
-      spacing: pipeline.params.spacing * hairScale(preset, size), maxPerFrame: pipeline.params.maxSubstepsPerFrame)
+    scheduler.opts.spacing = pipeline.params.spacing * hairScale(preset, size)
+    scheduler.reset()
     scheduler.push([first])
     history.beginStroke()
     strokeRect = nil
@@ -890,7 +904,14 @@ final class Engine {
   /** Start a fresh document (same size reuses the GPU state; a new size rebuilds it). */
   func newDocument(_ spec: CanvasSpecPatch? = nil, _ title: String? = nil) async {
     if activeStroke != nil { endStroke() }
-    settleInk()
+    // The painting being left is written in full first: its queued tile saves read the canvas, which
+    // installDocument is about to clear, and its pending document save would otherwise be cancelled.
+    await flush()
+    await startDocument(spec, title)
+  }
+
+  /** A blank painting in place of the current one, which is not saved again (it was just written or deleted). */
+  private func startDocument(_ spec: CanvasSpecPatch?, _ title: String?) async {
     let doc = createEmptyDocument(title: title, canvas: spec)
     await installDocument(doc, [])
     scheduleDocSave()
@@ -920,9 +941,12 @@ final class Engine {
       if activeStroke != nil { endStroke() }
       settleInk()
       await persistChain?.value
+      // A save still pending for this painting must not write it back after the delete.
+      saveTimer?.cancel()
+      saveTimer = nil
       try await persistence.deleteDocument(id)
       let c = doc.canvas
-      await newDocument(
+      await startDocument(
         CanvasSpecPatch(
           width: c.width, height: c.height, pxPitchUm: c.pxPitchUm, substratePreset: c.substratePreset,
           substrateSeed: c.substrateSeed, ground: c.ground, imperfections: c.imperfections),
@@ -937,8 +961,7 @@ final class Engine {
   func loadDocument(_ id: String) async -> Bool {
     guard let persistence else { return false }
     if activeStroke != nil { endStroke() }
-    settleInk()
-    await persistChain?.value
+    await flush()
     guard let doc = await persistence.loadDocument(id) else { return false }
     let tiles = await persistence.loadTiles(id)
     await installDocument(doc, tiles)
@@ -1000,7 +1023,10 @@ final class Engine {
     DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: item)
   }
 
-  func saveNow() async {
+  /** When the gallery thumbnail was last rendered (a full-canvas export: not after every stroke). */
+  private var thumbnailAt: Double = -.infinity
+
+  func saveNow(thumbnail force: Bool = false) async {
     guard let persistence else { return }
     if let t = saveTimer {
       t.cancel()
@@ -1016,16 +1042,34 @@ final class Engine {
       return
     } catch {
       print("[verbena] document save failed", error)
+      emit(.saveFailed)
       return
     }
-    // The gallery shows the painting as it is now.
+    // The gallery shows the painting as it is now. Rendering it reads the whole canvas back, so autosaves
+    // refresh it at most every 15 s; closing, backgrounding and quitting always do (flush).
+    let now = performanceNow()
+    guard force || now - thumbnailAt >= 15_000 else { return }
+    thumbnailAt = now
     if let png = await thumbnailPNG(), !destroyed, doc.id == docId {
       await persistence.saveThumbnail(docId, png: png)
     }
   }
 
+  /**
+   * Everything painted reaches the disk: a spreading ink wash is settled into its stroke, every queued tile
+   * save is written, then the document and its thumbnail. Await it before `destroy()` (closing a painting) and
+   * when the app leaves the foreground — `saveNow()` alone writes the stroke list but not the paint.
+   */
+  func flush() async {
+    if destroyed { return }
+    settleInk()
+    for slot in Array(unsaved.keys) { persistTiles([], slot) }
+    await persistChain?.value
+    await saveNow(thumbnail: true)
+  }
+
   /** Read tiles of one layer slot (default: the active layer) back from the GPU (three planes, raw bytes). */
-  func readTiles(_ tiles: [Int], _ slot: Int? = nil) async -> [TilePlanes] {
+  func readTiles(_ tiles: [Int], _ slot: Int? = nil) async -> [TilePlanes]? {
     let slot = slot ?? canvasState.activeSlot
     var out: [TilePlanes] = []
     let CHUNK = 128
@@ -1047,7 +1091,12 @@ final class Engine {
         rec.copyTextureToBuffer(
           c.phys, r.ix, r.iy, r.iw, r.ih, staging, off + 64 * 512 + 64 * 256, bytesPerRow: 512, layer: slot)
       }
-      await rec.submitAndWait()
+      // A copy that didn't run (GPU work refused in the background) leaves the staging buffer as it was:
+      // saving that would overwrite good tiles on disk with zeros.
+      guard await rec.submitAndCheck() else {
+        staging.destroy()
+        return nil
+      }
       let buf = await backend.readBuffer(staging, part.count * TILE_BYTES)
       staging.destroy()
       buf.withUnsafeBytes { raw in
@@ -1073,7 +1122,7 @@ final class Engine {
   func paintVolume() async -> Double {
     let all = Array(0..<canvasState.tileCount)
     var sum: Double = 0
-    for t in await readTiles(all) {
+    for t in await readTiles(all) ?? [] {
       t.height.withUnsafeBytes { raw in
         for y in 0..<t.h {
           for x in 0..<t.w { sum += Double(raw.loadUnaligned(fromByteOffset: (y * 64 + x) * 4, as: Float.self)) }
@@ -1157,12 +1206,17 @@ final class Engine {
     return ImagePixels(width: width, height: height, data: data)
   }
 
+  /** Painted tiles (per slot) whose save failed to read them back; retried with the next save. */
+  private var unsaved: [Int: Set<Int>] = [:]
+
   /** Tile autosaves are serialised so an older readback can never overwrite a newer one. */
   private var persistChain: Task<Void, Never>? = nil
 
   @discardableResult
   private func persistTiles(_ tiles: [Int], _ slot: Int? = nil) -> Task<Void, Never>? {
     let slot = slot ?? canvasState.activeSlot
+    // Tiles whose last save couldn't be read back go out again with these.
+    let tiles = Array(Set(tiles).union(unsaved.removeValue(forKey: slot) ?? []))
     guard let persistence, !tiles.isEmpty else { return nil }
     let docId = doc.id
     guard let layer = layerOfSlot(slot) else { return nil }
@@ -1173,13 +1227,17 @@ final class Engine {
       await prev?.value
       guard let self else { return }
       do {
-        let planes = await self.readTiles(tiles, slot)
+        guard let planes = await self.readTiles(tiles, slot) else {
+          if !self.destroyed, self.doc.id == docId { self.unsaved[slot, default: []].formUnion(tiles) }
+          return
+        }
         if self.destroyed { return }
         try await persistence.saveTiles(docId, rev: rev, planes, layer: layer)
       } catch is StorageFullError {
         self.emit(.storageFull)
       } catch {
         print("[verbena] tile autosave failed", error)
+        self.emit(.saveFailed)
       }
     }
     persistChain = task
@@ -1234,6 +1292,8 @@ final class Engine {
 
   func destroy() {
     destroyed = true
+    storeOff?()
+    storeOff = nil
     frameTex?.destroy()
     saveTimer?.cancel()
     pipeline.destroy()

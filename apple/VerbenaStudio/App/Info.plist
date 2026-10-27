@@ -45,6 +45,8 @@
 	<string>public.app-category.graphics-design</string>
 	<key>LSSupportsOpeningDocumentsInPlace</key>
 	<true/>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>Verbena Studio saves the paintings you export to your photo library.</string>
 	<key>NSUbiquitousContainers</key>
 	<dict>
 		<key>iCloud.com.oriolocallaghan.VerbenaStudio</key>

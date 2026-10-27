@@ -42,7 +42,10 @@
       observers.append(
         nc.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) {
           [weak self] _ in
-          MainActor.assumeIsolated { self?.capture.reset() }
+          MainActor.assumeIsolated {
+            self?.capture.reset()
+            self?.endDrag()
+          }
         })
     }
 
@@ -60,6 +63,7 @@
     override var isOpaque: Bool { true }
 
     func stop() {
+      endDrag()
       link?.invalidate()
       link = nil
       for o in observers { NotificationCenter.default.removeObserver(o) }
@@ -152,13 +156,20 @@
       }
     }
 
+    private var dragging = false
+
     private func beginDrag() {
-      // Every tablet / mouse sample, not one per display frame (the coalesced events of the web).
+      // Every tablet / mouse sample, not one per display frame (the coalesced events of the web). Saved once:
+      // a second mouseDown without its mouseUp must not record "off" as the app's setting.
+      if dragging { return }
+      dragging = true
       coalescingWas = NSEvent.isMouseCoalescingEnabled
       NSEvent.isMouseCoalescingEnabled = false
     }
 
     private func endDrag() {
+      if !dragging { return }
+      dragging = false
       NSEvent.isMouseCoalescingEnabled = coalescingWas
     }
 
@@ -206,6 +217,11 @@
     }
 
     override func mouseExited(with ev: NSEvent) {
+      // A stroke dragged past the view's edge carries on (the web captures the pointer): only hide the ring.
+      if NSEvent.pressedMouseButtons != 0 {
+        capture.cb.onHover?(0, 0, false)
+        return
+      }
       capture.onLeave(pointerEvent(ev, button: -1, buttons: 0))
     }
 

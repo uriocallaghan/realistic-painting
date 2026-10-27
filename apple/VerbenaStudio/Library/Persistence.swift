@@ -67,6 +67,8 @@ enum PersistenceEvent: Sendable {
   /** A painting was added, changed, renamed or removed (here or on another device). */
   case documentsChanged
   case status(CloudStatus)
+  /** The store's folder changed (iCloud turned on or off): an open painting must be written again in full. */
+  case storeMoved
 }
 
 /* ------------------------------------------------------------ Persistence */
@@ -189,7 +191,9 @@ final class Persistence: @unchecked Sendable {
       }
     var migrationError: String?
     let docs = container?.appendingPathComponent("Documents", isDirectory: true)
+    var moved = false
     _ = try? await run { () -> Void in
+      moved = self.cloudRoot != docs
       if let docs {
         try? self.fm.createDirectory(at: docs, withIntermediateDirectories: true)
         self.cloudRoot = docs
@@ -202,6 +206,7 @@ final class Persistence: @unchecked Sendable {
       self.syncedStamp.removeAll()
       _ = self.scan()
     }
+    if moved { emit(.storeMoved) }
     let old = monitor
     monitor = nil
     if docs != nil {
@@ -334,9 +339,12 @@ final class Persistence: @unchecked Sendable {
         var first = true
         let chunks = count == 0 ? 0 : (count - 1) / n + 1
         for c in 0..<chunks {
+          // A chunk that can't be read fails the whole load: carrying on would shift the later strokes down
+          // and the next save would write the shorter list, deleting the strokes past the gap for good.
           guard let data = try? Data(contentsOf: Self.chunkURL(strokesDir, c)),
-            let inner = Self.arrayInner(data), !inner.isEmpty
-          else { continue }
+            let inner = Self.arrayInner(data)
+          else { return nil }
+          if inner.isEmpty { continue }
           if !first { body.append(UInt8(ascii: ",")) }
           body.append(inner)
           first = false
@@ -495,7 +503,7 @@ final class Persistence: @unchecked Sendable {
     guard let src = await packageURL(id), await ensureDownloaded(src) else { return nil }
     let newId = cryptoId()
     try await run {
-      guard let s = self.readSummary(src) else { return }
+      guard let s = self.readSummary(src) else { throw CocoaError(.fileReadCorruptFile) }
       let newTitle = title ?? "\(s.title) copy"
       let dst = self.uniquePackageURL(for: newTitle, in: self.root)
       var err: NSError?
@@ -777,6 +785,24 @@ final class Persistence: @unchecked Sendable {
     return stem
   }
 
+  /** Copies one version of a package into the store as a new painting titled "… (conflict)". */
+  private func keepConflictCopy(of src: URL) {
+    guard let summary = readSummary(src) else { return }
+    let newId = cryptoId()
+    let title = "\(summary.title) (conflict)"
+    let dst = uniquePackageURL(for: title, in: root)
+    do {
+      try fm.copyItem(at: src, to: dst)
+      try rewriteMeta(dst) { obj in
+        obj["id"] = newId
+        obj["title"] = title
+      }
+      index[newId] = dst
+    } catch {
+      try? fm.removeItem(at: dst)
+    }
+  }
+
   private func uniquePackageURL(for title: String, in dir: URL) -> URL {
     let base = Self.sanitize(title)
     var n = 1
@@ -798,11 +824,12 @@ final class Persistence: @unchecked Sendable {
     try? coordinatedWrite(url) { url in
       let current = NSFileVersion.currentVersionOfItem(at: url)
       let currentDate = current?.modificationDate ?? .distantPast
-      if let newest = conflicts.max(by: { ($0.modificationDate ?? .distantPast) < ($1.modificationDate ?? .distantPast) }),
-        (newest.modificationDate ?? .distantPast) > currentDate
-      {
-        _ = try? newest.replaceItem(at: url, options: [])
-      }
+      let newest = conflicts.max(by: { ($0.modificationDate ?? .distantPast) < ($1.modificationDate ?? .distantPast) })
+      let newestWins = newest.map { ($0.modificationDate ?? .distantPast) > currentDate } ?? false
+      // Nothing is thrown away: every version that loses is kept as a painting of its own, "… (conflict)".
+      if newestWins { self.keepConflictCopy(of: url) }
+      for v in conflicts where !(newestWins && v === newest) { self.keepConflictCopy(of: v.url) }
+      if newestWins, let newest { _ = try? newest.replaceItem(at: url, options: []) }
       for v in conflicts { v.isResolved = true }
       try? NSFileVersion.removeOtherVersionsOfItem(at: url)
     }

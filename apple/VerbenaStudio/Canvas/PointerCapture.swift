@@ -229,6 +229,8 @@ final class PointerCapture {
   private var touchPos: [Int: Touch] = [:]
   private var gesture: Gesture? = nil
   private var panDrag: (x: Double, y: Double, view: ViewTransform, moved: Bool)? = nil
+  /** The pointer that grabbed the canvas: a hovering pencil (or anything else) mustn't steer its pan. */
+  private var panPointer: Int? = nil
   private var tapStart: (x: Double, y: Double, t: Double)? = nil
   private var motion: [Motion] = []
   private var navigating = false
@@ -507,6 +509,7 @@ final class PointerCapture {
     }
     // Navigation drag with a finger (or middle / alt mouse).
     panDrag = (sx, sy, cb.getView(), false)
+    panPointer = e.pointerId
     tapStart = (sx, sy, e.timeStamp)
     motion.removeAll(keepingCapacity: true)
     record(e.timeStamp, sx, sy)
@@ -616,7 +619,7 @@ final class PointerCapture {
       return
     }
 
-    if let d = panDrag, e.buttons != 0 || e.pointerType != .mouse {
+    if let d = panDrag, e.pointerId == panPointer, e.buttons != 0 || e.pointerType != .mouse {
       if !d.moved && hypot(sx - d.x, sy - d.y) > SLOP * dpr {
         panDrag!.moved = true
         setNavigating(true)

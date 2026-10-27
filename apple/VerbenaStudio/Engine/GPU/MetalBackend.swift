@@ -271,13 +271,19 @@ final class MetalBackend {
 
   func onLost(_ cb: @escaping (String) -> Void) { lostHandlers.append(cb) }
 
+  /**
+   * Called on a Metal completion thread: the diagnostics and the lost handlers belong to the main thread.
+   * `notPermitted` is what iOS answers to GPU work submitted while the app is in the background — the device is
+   * fine, that one batch just didn't run — so only an internal error counts as losing the device.
+   */
   fileprivate func reportError(_ cb: MTLCommandBuffer) {
     guard let err = cb.error else { return }
     let message = "\(cb.label ?? "commands"): \(err.localizedDescription)"
-    diagnostics.push(.error, message)
-    let code = (err as NSError).code
-    if code == MTLCommandBufferError.Code.notPermitted.rawValue || code == MTLCommandBufferError.Code.internal.rawValue {
-      for h in lostHandlers { h(message) }
+    let lost = (err as NSError).code == MTLCommandBufferError.Code.internal.rawValue
+    DispatchQueue.main.async { [weak self] in
+      guard let self else { return }
+      self.diagnostics.push(.error, message)
+      if lost { for h in self.lostHandlers { h(message) } }
     }
   }
 
@@ -410,6 +416,20 @@ final class CommandRecorder {
   @discardableResult
   func submitAndWait() async -> [String: Double]? {
     await withCheckedContinuation { cont in submit { cont.resume(returning: $0) } }
+  }
+
+  /** Submits and resumes once the GPU has finished; false when the work failed (its results are not valid). */
+  func submitAndCheck() async -> Bool {
+    endBlit()
+    if let d = drawable { cb.present(d) }
+    return await withCheckedContinuation { cont in
+      cb.addCompletedHandler { [weak backend] cb in
+        backend?.reportError(cb)
+        let ok = cb.error == nil
+        DispatchQueue.main.async { cont.resume(returning: ok) }
+      }
+      backend.commit(cb)
+    }
   }
 
   /** True when this recorder rendered into the view's drawable. */

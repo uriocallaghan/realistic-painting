@@ -69,7 +69,7 @@ final class LibraryModel {
 
   private func handle(_ event: PersistenceEvent) {
     switch event {
-    case .documentsChanged: scheduleRefresh()
+    case .documentsChanged, .storeMoved: scheduleRefresh()
     case let .status(s): iCloudStatus = s
     }
   }

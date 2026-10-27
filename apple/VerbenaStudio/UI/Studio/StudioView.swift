@@ -7,7 +7,14 @@ import SwiftUI
 
 #if os(iOS)
   import UIKit
+#else
+  import AppKit
 #endif
+
+extension Notification.Name {
+  /** A text field outside the studio's own state (a layer's name) finished editing: the studio takes the keys back. */
+  static let studioTakeFocus = Notification.Name("verbena.studioTakeFocus")
+}
 
 struct StudioView: View {
   let model: StudioModel
@@ -68,6 +75,9 @@ struct StudioView: View {
     // The studio takes the keys back when a panel with a text field closes.
     .onChange(of: model.editing) { _, v in if v == nil { focused = true } }
     .onChange(of: model.menuOpen) { _, v in if !v { focused = true } }
+    // A key-up that goes elsewhere (focus moved while Space was held) must not leave the canvas grabbed.
+    .onChange(of: focused) { _, f in if !f { model.setPanMode(false) } }
+    .onReceive(NotificationCenter.default.publisher(for: .studioTakeFocus)) { _ in focused = true }
     #if os(iOS)
       .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillChangeFrameNotification)) { n in
         guard let end = n.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect else { return }
@@ -144,7 +154,7 @@ struct StudioView: View {
           brushId: brush.brushId,
           hex: m.loadedHex,
           onPick: { m.pickTool($0) },
-          onClose: { m.inspector = nil })
+          onClose: { if m.inspector == .brush { m.inspector = nil } })
           .ignoresSafeArea()
           .zIndex(18)
       }
@@ -172,7 +182,8 @@ struct StudioView: View {
           original: pigmentHex(paletteById(palette.id).pigments[editing]),
           onChange: { m.setSlotColour(editing, $0) },
           onReset: { m.setSlotColour(editing, nil) },
-          onClose: { m.editing = nil })
+          // A drag-dismiss closes ~0.2 s later: only if this slot's picker is still the one open.
+          onClose: { if m.editing == editing { m.editing = nil } })
           .id("\(palette.id)-\(editing)")
           .ignoresSafeArea()
           .zIndex(20)
@@ -183,7 +194,7 @@ struct StudioView: View {
           palette: palette,
           palettes: m.palettes,
           onPick: { m.setPalette($0) },
-          onClose: { m.inspector = nil })
+          onClose: { if m.inspector == .palettes { m.inspector = nil } })
           .ignoresSafeArea()
           .zIndex(18)
       }
@@ -195,7 +206,7 @@ struct StudioView: View {
           setBrush: { m.setBrush($0) },
           onMix: { m.mix = true },
           engine: m.engine,
-          onClose: { m.inspector = nil })
+          onClose: { if m.inspector == kind { m.inspector = nil } })
           .id(kind)
           .ignoresSafeArea()
           .zIndex(20)
@@ -298,14 +309,36 @@ extension FocusedValues {
 struct StudioCommands: Commands {
   @FocusedValue(\.studioModel) private var model
 
+  /** A text field has the keyboard (the field editor on the Mac; UIKit's text fields handle ⌘Z themselves). */
+  private var textEditing: Bool {
+    #if os(macOS)
+      return NSApp.keyWindow?.firstResponder is NSTextView
+    #else
+      return false
+    #endif
+  }
+
+  /** Sends undo / redo to the text being edited; false when no text field has the keyboard. */
+  private func textUndo(redo: Bool) -> Bool {
+    #if os(macOS)
+      guard let field = NSApp.keyWindow?.firstResponder as? NSTextView, let um = field.undoManager else { return false }
+      if redo { um.redo() } else { um.undo() }
+      return true
+    #else
+      return false
+    #endif
+  }
+
   var body: some Commands {
     CommandGroup(replacing: .undoRedo) {
-      Button("Undo") { model?.undo() }
+      // While a text field is being edited, ⌘Z / ⇧⌘Z undo the typing (as Studio.tsx leaves inputs alone);
+      // otherwise the painting's history.
+      Button("Undo") { if !textUndo(redo: false) { model?.undo() } }
         .keyboardShortcut("z", modifiers: .command)
-        .disabled(!(model?.canUndo ?? false))
-      Button("Redo") { model?.redo() }
+        .disabled(!(model?.canUndo ?? false) && !textEditing)
+      Button("Redo") { if !textUndo(redo: true) { model?.redo() } }
         .keyboardShortcut("z", modifiers: [.command, .shift])
-        .disabled(!(model?.canRedo ?? false))
+        .disabled(!(model?.canRedo ?? false) && !textEditing)
     }
     CommandMenu("Canvas") {
       Group {
