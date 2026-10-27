@@ -157,16 +157,46 @@ fn heat(t: f32) -> vec3f {
   return vec3f(smoothstep(0.3, 0.9, x), smoothstep(0.1, 0.6, x) * (1.0 - smoothstep(0.8, 1.0, x)), 1.0 - smoothstep(0.0, 0.5, x));
 }
 
+// Zoomed out, one screen pixel covers many canvas pixels and the textures
+// have no mip chain: shade a k×k grid of points inside the pixel and average
+// them in linear light. The canvas covers zoom² as much of the screen, so the
+// cost per frame stays about what it is at 100%.
 @fragment
 fn fs_main(in: VSOut) -> @location(0) vec4f {
   let sp = in.pos.xy;
-  let c = (U.invView * vec3f(sp, 1.0)).xy;
+  // Pixels well clear of the canvas (most of the screen when zoomed out) are
+  // the flat studio wall: one sample is enough.
+  let c0 = (U.invView * vec3f(sp, 1.0)).xy;
+  let pad = 1.0 / U.canvas.w;
+  let near = all(c0 > vec2f(-pad)) && all(c0 < U.canvas.xy + pad);
+  let k = select(1u, u32(clamp(ceil(0.4 / U.canvas.w), 1.0, 3.0)), near);
+  var acc = vec3f(0.0);
+  for (var j = 0u; j < k; j = j + 1u) {
+    for (var i = 0u; i < k; i = i + 1u) {
+      let off = (vec2f(f32(i), f32(j)) + 0.5) / f32(k) - 0.5;
+      acc = acc + surface_color((U.invView * vec3f(sp + off, 1.0)).xy);
+    }
+  }
+  let col = acc / f32(k * k);
+  if (U.mode.x == 4u) { return vec4f(col, 1.0); }
+  return vec4f(srgb(col), 1.0);
+}
+
+// Linear colour of the studio at canvas point c (normals mode: the encoded normal).
+fn surface_color(c: vec2f) -> vec3f {
   let inside = c.x >= 0.0 && c.y >= 0.0 && c.x < U.canvas.x && c.y < U.canvas.y;
+  if (!inside) {
+    // Soft contact shadow around the canvas edge.
+    let dx = max(max(-c.x, c.x - U.canvas.x), 0.0);
+    let dy = max(max(-c.y, c.y - U.canvas.y), 0.0);
+    let dist = length(vec2f(dx, dy)) * U.canvas.w;
+    let sh = 1.0 - 0.35 * exp(-dist / 28.0);
+    return U.colors.rgb * sh;
+  }
   let uv = clamp(c / U.canvas.xy, vec2f(0.0), vec2f(1.0));
 
-  // Sample everything in uniform control flow.
-  let shade = textureSample(shadeTex, samp, uv);
-  let sub = textureSample(substrateTex, samp, uv);
+  let shade = textureSampleLevel(shadeTex, samp, uv, 0.0);
+  let sub = textureSampleLevel(substrateTex, samp, uv, 0.0);
   let hpx = clamp(vec2i(floor(c)), vec2i(0), vec2i(U.canvas.xy) - 1);
   // Paint height of the whole stack (shade.wgsl).
   let h = textureLoad(shadeTex, hpx, 0).w;
@@ -212,14 +242,6 @@ fn fs_main(in: VSOut) -> @location(0) vec4f {
   albedo = albedo * (1.0 - 0.14 * soaked);
   let puddle = smoothstep(12.0, 60.0, water);
 
-  if (!inside) {
-    // Soft contact shadow around the canvas edge.
-    let dx = max(max(-c.x, c.x - U.canvas.x), 0.0);
-    let dy = max(max(-c.y, c.y - U.canvas.y), 0.0);
-    let dist = length(vec2f(dx, dy)) * U.canvas.w;
-    let sh = 1.0 - 0.35 * exp(-dist / 28.0);
-    return vec4f(srgb(U.colors.rgb * sh), 1.0);
-  }
 
   let mode = U.mode.x;
   let n2 = shade.xy;
@@ -234,16 +256,16 @@ fn fs_main(in: VSOut) -> @location(0) vec4f {
     // Height: 0..400 µm ramp with 25 µm contour ticks.
     let t = clamp(h / 400.0, 0.0, 1.0);
     let tick = step(0.92, fract(h / 25.0)) * 0.12;
-    return vec4f(srgb(vec3f(t * 0.9 + 0.05) - tick), 1.0);
+    return vec3f(t * 0.9 + 0.05) - tick;
   }
   if (mode == 2u) {
-    return vec4f(srgb(albedo), 1.0);
+    return albedo;
   }
   if (mode == 3u) {
-    return vec4f(srgb(mix(vec3f(0.08), heat(wet), step(0.001, cov))), 1.0);
+    return mix(vec3f(0.08), heat(wet), step(0.001, cov));
   }
   if (mode == 4u) {
-    return vec4f(n * 0.5 + 0.5, 1.0);
+    return n * 0.5 + 0.5;
   }
 
   // --- Physically based studio shading ---
@@ -297,5 +319,5 @@ fn fs_main(in: VSOut) -> @location(0) vec4f {
   let norm = (U.light0.w / 1.7) / max(flatIrr, 1e-3);
   var color = (ambient + diff0 + spec0 + diff1 + spec1 + specEnv) * norm;
   color = color * U.colors.w;
-  return vec4f(srgb(tonemap(color)), 1.0);
+  return tonemap(color);
 }
