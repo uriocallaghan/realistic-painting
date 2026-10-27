@@ -88,26 +88,27 @@ const pct = (v: number) => `${Math.round(v * 100)}%`;
 const deg = (v: number) => `${Math.round((v * 180) / Math.PI)}°`;
 
 /**
- * Canvas & light, one sheet: the studio lamp, the ground the painting is on
- * (scanned or generated texture, primer colour, imperfections), how the
- * paint's relief reads under the lamp. The format of a painting is chosen when
- * it is created, from the menu.
+ * Canvas & light, one short sheet: a look, the lamp, how high the paint stands,
+ * then the ground (texture and primer). Everything finer is part of a look, and
+ * the format of a painting is chosen when it is created, from the menu.
  */
 export function SurfacePanel({ engine }: { engine: Engine }) {
   const [, tick] = useState(0);
-  const [lastDepth, setLastDepth] = useState(1);
   const l = engine.light;
   const set = (patch: Partial<StudioLight>) => {
     engine.setLight(patch);
     tick((n) => n + 1);
   };
-  const relief = l.depth > 0;
+  const current = LOOKS.find((x) => matches(l, x.look));
 
   return (
     <div className="lookpanel">
+      <h4 className="head">
+        Light <span>{current?.name ?? 'Custom'}</span>
+      </h4>
       <div className="looks" role="radiogroup" aria-label="Looks">
         {LOOKS.map((x) => {
-          const on = matches(l, x.look);
+          const on = x === current;
           return (
             <button
               key={x.id}
@@ -115,11 +116,12 @@ export function SurfacePanel({ engine }: { engine: Engine }) {
               role="radio"
               aria-checked={on}
               aria-pressed={on}
+              aria-label={x.name}
+              title={x.name}
               data-testid={`look-${x.id}`}
               onClick={() => set(x.look)}
             >
-              <span className="art">{x.icon}</span>
-              <span className="name">{x.name}</span>
+              {x.icon}
             </button>
           );
         })}
@@ -139,83 +141,19 @@ export function SurfacePanel({ engine }: { engine: Engine }) {
             testId="light-height"
           />
           <Slider
-            label="Bright"
-            icon={<Icons.light />}
-            value={l.intensity}
-            min={0.2}
-            max={2}
-            format={(v) => `${v.toFixed(1)}×`}
-            onChange={(v) => set({ intensity: v })}
+            label="Relief"
+            icon={<Icons.depth />}
+            value={l.depth}
+            min={0}
+            max={3}
+            format={pct}
+            onChange={(v) => set({ depth: v })}
+            testId="impasto-depth"
           />
         </div>
       </div>
 
-      <GroundSettings engine={engine} weave={l.weave} setWeave={(v) => set({ weave: v })} />
-
-      <div className="group-head">
-        <h4>Paint</h4>
-        <button
-          className="toggle"
-          data-on={relief}
-          role="switch"
-          aria-checked={relief}
-          aria-label="Show relief"
-          title="Relief on / off"
-          data-testid="relief-toggle"
-          onClick={() => {
-            if (relief) {
-              setLastDepth(l.depth);
-              set({ depth: 0 });
-            } else set({ depth: lastDepth || 1 });
-          }}
-        />
-      </div>
-      <Slider
-        label="Impasto"
-        icon={<Icons.depth />}
-        value={l.depth}
-        min={0}
-        max={3}
-        format={pct}
-        onChange={(v) => set({ depth: v })}
-        testId="impasto-depth"
-      />
-      <Slider
-        label="Gloss"
-        icon={<Icons.gloss />}
-        value={l.gloss}
-        min={0}
-        max={2}
-        format={pct}
-        onChange={(v) => set({ gloss: v })}
-        testId="gloss"
-      />
-      <Slider
-        label="Shadows"
-        icon={<Icons.shadow />}
-        value={l.shadow}
-        min={0}
-        max={2}
-        format={pct}
-        onChange={(v) => set({ shadow: v })}
-        testId="shadow"
-      />
-      <Slider
-        label="Occlusion"
-        icon={<Icons.occlusion />}
-        value={l.ao}
-        min={0}
-        max={2}
-        format={pct}
-        onChange={(v) => set({ ao: v })}
-        testId="ao"
-      />
-
-      <div className="actions">
-        <button className="btn label" onClick={() => set({ ...DEFAULT_LIGHT })}>
-          Reset light
-        </button>
-      </div>
+      <GroundSettings engine={engine} />
     </div>
   );
 }

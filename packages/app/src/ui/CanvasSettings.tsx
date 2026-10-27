@@ -1,68 +1,10 @@
+import { useState } from 'react';
 import type { Engine } from '@linseed/engine';
 import type { CanvasSpec } from '@linseed/schema';
 import { DEFAULT_GROUND } from '@linseed/schema';
-import { Icons } from './icons';
-import { Slider } from './Slider';
 import './sidepanel.css';
 
 type Substrate = CanvasSpec['substratePreset'];
-
-/** Tiny drawings of the generated grounds, so the choice is visual. */
-function TextureArt({ id }: { id: Substrate }) {
-  const weave = (period: number, thread: number, jitter = 0) => {
-    const lines: React.ReactNode[] = [];
-    for (let i = 0; i * period < 64; i++) {
-      const o = i * period + (jitter ? ((i * 37) % 5) * jitter : 0);
-      lines.push(<rect key={`v${i}`} x={o} y={0} width={thread} height={64} />);
-      lines.push(<rect key={`h${i}`} x={0} y={o} width={64} height={thread} />);
-    }
-    return lines;
-  };
-  return (
-    <svg viewBox="0 0 64 64" aria-hidden="true" className="tex">
-      <rect width="64" height="64" className="tex-ground" />
-      {id === 'oil-paper' ? (
-        <>
-          <filter id="paper-tooth">
-            <feTurbulence type="fractalNoise" baseFrequency="0.55" numOctaves="2" seed="3" />
-            <feColorMatrix values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 -1.4 1" />
-          </filter>
-          <rect width="64" height="64" filter="url(#paper-tooth)" opacity=".35" />
-        </>
-      ) : id === 'xuan-raw' || id === 'xuan-sized' ? (
-        <g className="tex-threads" opacity={id === 'xuan-raw' ? 0.55 : 0.3}>
-          {XUAN_FIBRES.map(([x, y, a, l], i) => (
-            <rect
-              key={i}
-              x={x - l / 2}
-              y={y - 0.35}
-              width={l}
-              height={0.7}
-              transform={`rotate(${a} ${x} ${y})`}
-            />
-          ))}
-        </g>
-      ) : id === 'panel-smooth' ? (
-        <rect width="64" height="64" className="tex-sheen" />
-      ) : (
-        <g className="tex-threads">
-          {id === 'linen-fine' && weave(4, 1.6)}
-          {id === 'linen-medium' && weave(6, 2.4)}
-          {id === 'cotton-coarse' && weave(9, 3.6)}
-          {id === 'jute-coarse' && weave(12, 5.5, 0.8)}
-        </g>
-      )}
-    </svg>
-  );
-}
-
-/** Long bast fibres scattered through a xuan sheet, for its swatch: x, y, angle, length. */
-const XUAN_FIBRES: [number, number, number, number][] = Array.from({ length: 26 }, (_, i) => [
-  (i * 37) % 64,
-  (i * 23 + 11) % 64,
-  (i * 67) % 180,
-  10 + ((i * 13) % 22),
-]);
 
 /** Scanned grounds show a lit crop of the real height map, tinted with the ground colour. */
 function ScanArt({ id }: { id: Substrate }) {
@@ -99,19 +41,14 @@ export const SUBSTRATE_NAMES = Object.fromEntries(
   [...SCANNED, ...GENERATED].map((t) => [t.id, t.name]),
 ) as Record<Substrate, string>;
 
-/** Grounds painters actually prime with: white gessoes and toned imprimaturas. */
+/** Grounds painters actually prime with: white gesso and a few toned imprimaturas. */
 const GROUNDS: { hex: string; name: string }[] = [
   { hex: '#f4f1ea', name: 'White gesso' },
   { hex: DEFAULT_GROUND, name: 'Primed linen' },
-  { hex: '#efe5cc', name: 'Ivory' },
-  { hex: '#f3efe4', name: 'Xuan white' },
   { hex: '#c8b28c', name: 'Raw linen' },
-  { hex: '#9d9a94', name: 'Grey' },
   { hex: '#7d8891', name: 'Blue grey' },
   { hex: '#c59a55', name: 'Ochre imprimatura' },
-  { hex: '#a65a3c', name: 'Sienna imprimatura' },
   { hex: '#6e5a45', name: 'Umber' },
-  { hex: '#27241f', name: 'Black gesso' },
 ];
 
 export const FORMATS: { id: string; name: string; ratio: number }[] = [
@@ -124,98 +61,74 @@ export const FORMATS: { id: string; name: string; ratio: number }[] = [
 ];
 
 /**
- * The sheet itself: texture (scanned or generated), how much of it shows
- * through thin paint, primer colour and the marks of a hand-primed ground.
+ * The sheet: one of the scanned grounds and its primer colour. The generated
+ * grounds are offered when a painting is created, from the menu.
  */
-export function GroundSettings(p: {
-  engine: Engine;
-  /** How visible the weave is under thin paint (a look setting). */
-  weave: number;
-  setWeave: (v: number) => void;
-}) {
-  const { engine } = p;
+export function GroundSettings({ engine }: { engine: Engine }) {
+  const [, tick] = useState(0);
   const spec = engine.doc.canvas;
-  const customGround = !GROUNDS.some((g) => g.hex.toLowerCase() === spec.ground.toLowerCase());
-  const card = (t: { id: Substrate; name: string }, scanned: boolean) => (
-    <button
-      key={t.id}
-      className="tex-card"
-      role="radio"
-      aria-checked={spec.substratePreset === t.id}
-      aria-pressed={spec.substratePreset === t.id}
-      aria-label={t.name}
-      title={t.name}
-      data-testid={`texture-${t.id}`}
-      style={{ '--g': spec.ground } as React.CSSProperties}
-      onClick={() => engine.setGround({ substratePreset: t.id })}
-    >
-      {scanned ? <ScanArt id={t.id} /> : <TextureArt id={t.id} />}
-      <span>{t.name}</span>
-    </button>
-  );
+  const set = (patch: Parameters<Engine['setGround']>[0]) => {
+    void engine.setGround(patch);
+    tick((n) => n + 1);
+  };
+  const ground = spec.ground.toLowerCase();
+  const named = GROUNDS.find((g) => g.hex.toLowerCase() === ground);
 
   return (
     <div className="ground-settings" data-testid="canvas-settings">
-      <h4>Texture</h4>
-      <div className="tex-grid" role="radiogroup" aria-label="Canvas texture">
-        {SCANNED.map((t) => card(t, true))}
+      <h4 className="head">
+        Canvas <span>{SUBSTRATE_NAMES[spec.substratePreset]}</span>
+      </h4>
+      <div className="tex-row" role="radiogroup" aria-label="Canvas texture">
+        {SCANNED.map((t) => (
+          <button
+            key={t.id}
+            className="tex-chip"
+            role="radio"
+            aria-checked={spec.substratePreset === t.id}
+            aria-pressed={spec.substratePreset === t.id}
+            aria-label={t.name}
+            title={t.name}
+            data-testid={`texture-${t.id}`}
+            style={{ '--g': spec.ground } as React.CSSProperties}
+            onClick={() => set({ substratePreset: t.id })}
+          >
+            <ScanArt id={t.id} />
+          </button>
+        ))}
       </div>
-      <h4 className="sub">Generated</h4>
-      <div className="tex-grid compact" role="radiogroup" aria-label="Generated canvas texture">
-        {GENERATED.map((t) => card(t, false))}
-      </div>
-      <Slider
-        label="Show through"
-        icon={<Icons.weave />}
-        value={p.weave}
-        min={0}
-        max={2}
-        format={(v) => `${Math.round(v * 100)}%`}
-        onChange={p.setWeave}
-        testId="weave"
-      />
 
-      <h4>Ground colour</h4>
+      <h4 className="head">
+        Ground <span>{named?.name ?? 'Custom'}</span>
+      </h4>
       <div className="ground-grid" role="radiogroup" aria-label="Ground colour">
         {GROUNDS.map((g) => (
           <button
             key={g.hex}
             className="ground"
             role="radio"
-            aria-checked={spec.ground.toLowerCase() === g.hex.toLowerCase()}
-            aria-pressed={spec.ground.toLowerCase() === g.hex.toLowerCase()}
+            aria-checked={g === named}
+            aria-pressed={g === named}
             aria-label={g.name}
             title={g.name}
             style={{ background: g.hex }}
-            onClick={() => engine.setGround({ ground: g.hex })}
+            onClick={() => set({ ground: g.hex })}
           />
         ))}
         <label
           className="ground custom"
-          aria-pressed={customGround}
+          aria-pressed={!named}
           title="Any colour"
-          style={customGround ? { background: spec.ground } : undefined}
+          style={!named ? { background: spec.ground } : undefined}
         >
           <input
             type="color"
             value={spec.ground}
             aria-label="Custom ground colour"
-            onChange={(e) => engine.setGround({ ground: e.target.value })}
+            onChange={(e) => set({ ground: e.target.value })}
           />
         </label>
       </div>
-
-      <h4>Imperfections</h4>
-      <Slider
-        label="Hand-primed"
-        value={spec.imperfections}
-        min={0}
-        max={1}
-        format={(v) => `${Math.round(v * 100)}%`}
-        onChange={(v) => engine.setGround({ imperfections: v })}
-        testId="imperfections"
-      />
-      <span className="hint">Gesso brush marks, thicker threads, uneven priming, specks.</span>
     </div>
   );
 }

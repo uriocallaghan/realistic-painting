@@ -817,9 +817,15 @@ input[type='range']::-moz-range-thumb {
   top: calc(var(--sat) + var(--gap) + 62px);
   bottom: auto;
   transform: none;
-  width: min(400px, calc(100vw - 2 * var(--gap)));
+  width: min(300px, calc(100vw - 2 * var(--gap)));
   max-height: calc(100vh - var(--sat) - var(--sab) - 62px - var(--dock-h) - 4 * var(--gap));
   animation-name: drop;
+}
+.sheet.side header {
+  padding: 14px 10px 6px 18px;
+}
+.sheet.side h3 {
+  font-size: 16px;
 }
 .sheet header {
   flex: none;
@@ -1313,24 +1319,22 @@ input[type='range']::-moz-range-thumb {
   font-size: 12px;
 }
 
-/* Light & surface sheet */
-.lookpanel h4 {
-  margin: 18px 0 4px;
+/* Canvas & light sheet: three short sections, each heading carries its current value. */
+.sheet.side .body {
+  padding: 0 18px 20px;
 }
-.lookpanel .group-head {
+.lookpanel .head {
   display: flex;
-  align-items: center;
+  align-items: baseline;
   justify-content: space-between;
-  margin-top: 18px;
+  margin: 20px 0 10px;
 }
-.lookpanel .group-head h4 {
-  margin: 0;
+.lookpanel .head:first-child {
+  margin-top: 2px;
 }
-.lookpanel .row label {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  white-space: nowrap;
+.lookpanel .head span {
+  color: var(--text);
+  font-weight: 500;
 }
 .lookpanel .row .ic svg {
   width: 18px;
@@ -1342,13 +1346,11 @@ input[type='range']::-moz-range-thumb {
   stroke-linejoin: round;
   display: block;
 }
-.lookpanel .row {
-  grid-template-columns: 112px 1fr 52px;
-}
 /* Beside the dial there is room for the glyph only. */
 .lookpanel .lightpad .row {
-  grid-template-columns: 22px 1fr 44px;
-  gap: 10px;
+  grid-template-columns: 18px 1fr 38px;
+  gap: 8px;
+  min-height: 40px;
 }
 .lookpanel .lightpad .row .txt {
   position: absolute;
@@ -1357,31 +1359,31 @@ input[type='range']::-moz-range-thumb {
   overflow: hidden;
   clip-path: inset(50%);
 }
+.lookpanel .lightpad .row output {
+  font-size: 13px;
+}
 .looks {
-  display: grid;
-  grid-template-columns: repeat(5, 1fr);
-  gap: 8px;
-  margin: 2px 0 18px;
+  display: flex;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 999px;
+  background: var(--fill);
 }
 .look {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 6px;
-  padding: 12px 4px 10px;
-  border-radius: 18px;
-  background: var(--fill);
+  flex: 1;
+  display: grid;
+  place-items: center;
+  height: 38px;
+  border-radius: 999px;
   color: var(--text-2);
-  font-size: 12px;
-  font-weight: 500;
   transition:
     background var(--t-med) var(--out),
     color var(--t-fast),
     transform var(--t-med) var(--spring);
 }
-.look .art svg {
-  width: 28px;
-  height: 28px;
+.look svg {
+  width: 22px;
+  height: 22px;
   fill: none;
   stroke: currentColor;
   stroke-width: 1.5;
@@ -1394,11 +1396,10 @@ input[type='range']::-moz-range-thumb {
   color: #000;
 }
 .look:active {
-  transform: scale(0.96);
+  transform: scale(0.94);
 }
 @media (hover: hover) {
   .look:not([aria-pressed='true']):hover {
-    background: var(--fill-2);
     color: var(--text);
   }
 }
@@ -1407,13 +1408,14 @@ input[type='range']::-moz-range-thumb {
 .lightpad {
   display: grid;
   grid-template-columns: auto 1fr;
-  gap: 18px;
+  gap: 14px;
   align-items: center;
+  margin-top: 14px;
 }
 .dial {
   position: relative;
-  width: 132px;
-  height: 132px;
+  width: 96px;
+  height: 96px;
   border-radius: 50%;
   touch-action: none;
   cursor: grab;
@@ -1432,9 +1434,9 @@ input[type='range']::-moz-range-thumb {
 }
 .dial .sun {
   position: absolute;
-  width: 26px;
-  height: 26px;
-  margin: -13px 0 0 -13px;
+  width: 20px;
+  height: 20px;
+  margin: -10px 0 0 -10px;
   border-radius: 50%;
   background: radial-gradient(circle, #fff 0 40%, #ffd66b 70%);
   box-shadow: 0 0 22px 6px rgba(255, 214, 107, 0.45);
@@ -1885,27 +1887,6 @@ input[type='range']::-moz-range-thumb {
   }
   .vslider .glyph {
     top: 7px;
-  }
-  .lightpad {
-    grid-template-columns: 1fr;
-    justify-items: center;
-  }
-  .lightpad > div:not(.dial) {
-    width: 100%;
-  }
-  .lookpanel .row {
-    grid-template-columns: 104px 1fr 46px;
-    gap: 8px;
-  }
-  .lookpanel .lightpad .row {
-    grid-template-columns: 22px 1fr 44px;
-  }
-  .looks {
-    gap: 6px;
-  }
-  .look {
-    padding: 10px 2px 8px;
-    font-size: 11px;
   }
   .lab {
     left: var(--gap);

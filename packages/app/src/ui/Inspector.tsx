@@ -16,7 +16,7 @@ function colourLabel(id: string): string {
 
 const TITLES: Record<SheetKind, [string, string]> = {
   paint: ['Paint on the brush', 'Two colours stay separate on the hairs and mix on the canvas.'],
-  light: ['Canvas & light', 'The sheet you paint on and the lamp you see it by.'],
+  light: ['Canvas & light', ''],
 };
 
 /** The tool and palette pickers are not sheets: see ToolBox and PaletteBox. */

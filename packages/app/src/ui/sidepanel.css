@@ -328,84 +328,45 @@
   margin-top: 2px;
 }
 
-/* Canvas */
-.tex-grid {
+/* Canvas: the scanned grounds in one row, lit and tinted with the primer. */
+.tex-row {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 8px;
-}
-.tex-card {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
+  grid-template-columns: repeat(5, 1fr);
   gap: 6px;
-  padding: 8px 6px 8px;
-  border-radius: 18px;
-  background: var(--fill);
-  color: var(--text-2);
-  font-size: 11px;
-  font-weight: 500;
-  transition: background var(--t-med) var(--out);
 }
-.tex-card[aria-pressed='true'] {
-  background: #fff;
-  color: #000;
-}
-.tex-card .tex {
-  display: block;
-  width: 100%;
-  height: auto;
+.tex-chip {
   aspect-ratio: 1;
+  padding: 0;
   border-radius: 12px;
   overflow: hidden;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.1);
+  transition: transform var(--t-med) var(--spring);
+}
+.tex-chip[aria-pressed='true'] {
+  box-shadow:
+    0 0 0 2px var(--bg, #000),
+    0 0 0 4px #fff;
+}
+.tex-chip:active {
+  transform: scale(0.94);
 }
 /* A scanned ground: the lit grey crop multiplied over the primer colour. */
-.tex-card .tex.scan {
+.tex-chip .tex.scan {
+  display: block;
+  width: 100%;
+  height: 100%;
   background: var(--g, #eae5da);
 }
-.tex-card .tex.scan img {
+.tex-chip .tex.scan img {
   display: block;
   width: 100%;
   height: 100%;
   object-fit: cover;
   mix-blend-mode: multiply;
 }
-.tex-grid.compact {
-  grid-template-columns: repeat(6, 1fr);
-  gap: 6px;
-  margin-bottom: 10px;
-}
-.tex-grid.compact .tex-card {
-  padding: 5px;
-  border-radius: 12px;
-}
-.tex-grid.compact .tex-card .tex {
-  border-radius: 8px;
-}
-/* Generated grounds are named by their tooltip; the scans carry the labels. */
-.tex-grid.compact .tex-card span:last-child {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-}
-.ground-settings h4.sub {
-  margin-top: 12px;
-}
-.tex-card .tex-ground {
-  fill: var(--g, #eae5da);
-}
-.tex-card .tex-threads {
-  fill: rgba(0, 0, 0, 0.14);
-}
-.tex-card .tex-sheen {
-  fill: rgba(255, 255, 255, 0.12);
-}
 .ground-grid {
   display: grid;
-  grid-template-columns: repeat(6, 1fr);
+  grid-template-columns: repeat(7, 1fr);
   gap: 8px;
 }
 .ground {
@@ -443,8 +404,5 @@
   }
   .side-handle:active {
     transform: scale(0.94);
-  }
-  .ground-grid {
-    grid-template-columns: repeat(6, 1fr);
   }
 }
