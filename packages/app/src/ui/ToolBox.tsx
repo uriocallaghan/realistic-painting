@@ -28,7 +28,7 @@ const ART: Record<
   'dry-brush': { tip: 18.8, end: 82, w: 21, trait: 'Scumbles over the weave', load: [18, 43] },
   rigger: { tip: 3.2, end: 82, w: 6.4, trait: 'Long, fine lines', load: [3, 52] },
   blender: { tip: 22.2, end: 82, w: 21, trait: 'Softens, adds no paint' },
-  rag: { tip: 9, end: 96, w: 51.5, trait: 'Wipes back to the canvas' },
+  rag: { tip: 8, end: 100, w: 50, trait: 'Wipes back to the canvas' },
   'pencil-2h': { tip: 18.5, end: 70, w: 7.2, trait: 'Light, crisp lines', load: [18.5, 26, true] },
   'pencil-hb': {
     tip: 21.5,
