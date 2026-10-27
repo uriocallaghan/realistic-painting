@@ -211,6 +211,17 @@ describe('two-finger gestures', () => {
     expect(view()).toEqual(lifted);
   });
 
+  it('a trackpad pinch zooms at once, 1:1, even though its wheelDelta looks like a notch', () => {
+    const { el, view } = setup();
+    const ev = new Event('wheel', { cancelable: true });
+    const props = { deltaX: 0, deltaY: -10, deltaMode: 0, wheelDeltaY: 120, ctrlKey: true };
+    for (const [k, v] of Object.entries({ ...props, clientX: 100, clientY: 100 }))
+      Object.defineProperty(ev, k, { value: v });
+    el.dispatchEvent(ev);
+    // Applied in the event itself, no glide: e^(10/100).
+    expect(view().scale).toBeCloseTo(Math.exp(0.1), 6);
+  });
+
   it('two fingers moving together pan, even though their events arrive one at a time', () => {
     const { el, view } = setup();
     ptr(el, 'pointerdown', 1, 100, 400);

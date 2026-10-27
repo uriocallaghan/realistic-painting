@@ -657,13 +657,11 @@ export class PointerCapture {
 
 /**
  * A notched mouse wheel rather than a trackpad: line/page deltas (Firefox), or
- * whole 120-unit notches with no sideways motion (Chromium, Safari). Trackpads
- * report wheelDelta as exactly -3 × delta.
+ * whole ticks of 40 px or more (macOS Chromium 40, Windows 100 / 120). A
+ * trackpad pinch reports small fractional deltas; its wheelDelta is a whole
+ * ±120 per event, so wheelDelta must not be used to tell them apart.
  */
 function isMouseWheel(e: WheelEvent): boolean {
   if (e.deltaMode !== 0) return true;
-  // macOS Chromium: whole 40 px ticks per notch, never fractional.
-  if (e.deltaX === 0 && Math.abs(e.deltaY) >= 40 && Number.isInteger(e.deltaY / 40)) return true;
-  const wd = (e as WheelEvent & { wheelDeltaY?: number }).wheelDeltaY ?? 0;
-  return e.deltaX === 0 && wd !== 0 && wd % 120 === 0 && Math.abs(wd) !== Math.abs(e.deltaY) * 3;
+  return e.deltaX === 0 && Math.abs(e.deltaY) >= 40 && Number.isInteger(e.deltaY);
 }
