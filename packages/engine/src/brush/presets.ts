@@ -495,11 +495,13 @@ export const PENCIL_2H: BrushPreset = {
   bristleCount: 40,
   lengthFactor: 0.9,
   penetration: 0.12,
-  capacity: 32,
+  capacity: 40,
   depositRate: 0.16,
+  // Graphite is dense: a film a micron thick already reads as a grey line.
+  hidingGain: 1.9,
   sizeRange: [1, 12],
   hairSize: 12,
-  defaultSize: 5,
+  defaultSize: 3,
 };
 
 export const PENCIL_HB: BrushPreset = {
@@ -508,15 +510,16 @@ export const PENCIL_HB: BrushPreset = {
   name: 'HB Pencil',
   blurb: 'The everyday lead. Sketching and hatching; pressure darkens the line.',
   finish: 0.3,
-  tooth: 0.7,
+  tooth: 0.66,
   bristleCount: 48,
   lengthFactor: 0.9,
   penetration: 0.16,
-  capacity: 30,
+  capacity: 45,
   depositRate: 0.2,
+  hidingGain: 2.4,
   sizeRange: [1, 16],
   hairSize: 16,
-  defaultSize: 6,
+  defaultSize: 3,
 };
 
 export const PENCIL_6B: BrushPreset = {
@@ -532,12 +535,13 @@ export const PENCIL_6B: BrushPreset = {
   splay: 0.08,
   tipRadiusGain: 0.9,
   penetration: 0.22,
-  capacity: 70,
+  capacity: 90,
   depositRate: 0.26,
+  hidingGain: 2.2,
   crumble: 0.1,
   sizeRange: [2, 24],
   hairSize: 24,
-  defaultSize: 9,
+  defaultSize: 5,
 };
 
 export const CHARCOAL_PENCIL: BrushPreset = {
@@ -553,14 +557,15 @@ export const CHARCOAL_PENCIL: BrushPreset = {
   splay: 0.06,
   tipRadiusGain: 0.8,
   penetration: 0.2,
-  capacity: 80,
+  capacity: 100,
   depositRate: 0.28,
+  hidingGain: 1.8,
   pickupRate: 0.05,
   crumble: 0.35,
   wander: 0.008,
   sizeRange: [2, 24],
   hairSize: 24,
-  defaultSize: 10,
+  defaultSize: 6,
 };
 
 export const COLOUR_PENCIL: BrushPreset = {
@@ -574,11 +579,12 @@ export const COLOUR_PENCIL: BrushPreset = {
   bristleCount: 52,
   lengthFactor: 0.9,
   penetration: 0.24,
-  capacity: 90,
+  capacity: 110,
   depositRate: 0.18,
+  hidingGain: 1.5,
   sizeRange: [1, 18],
   hairSize: 18,
-  defaultSize: 8,
+  defaultSize: 4,
 };
 
 export const GRAPHITE_STICK: BrushPreset = {

@@ -3,7 +3,7 @@
 // tint of #f2f3f1 whose opacity is how dense it is (wood and plastic faint, wax and graphite brighter, steel
 // brightest), softened by a slight blur.
 //
-//   node packages/tools/make-tool-art.mjs
+//   node packages/tools/make-tool-art.mjs [id ...]
 //
 // Writes packages/app/public/tools/<id>.svg for the tools listed below; the oil brushes are left alone.
 import { writeFileSync } from 'node:fs';
@@ -136,9 +136,14 @@ function hair(c, w, tip, base, shape, n, seed, o = 0.16) {
 
 /**
  * A wooden pencil, sharpened: the hexagonal barrel, the cone of shaved wood with its scalloped edge, and the lead
- * running all the way through it (the brightest part of the film, as graphite is denser than cedar).
+ * running all the way through it (the brightest part of the film, as graphite is denser than cedar). `dense` is how
+ * much the lead shows, softer grades carrying more graphite; a `blunt` point is worn round; `grade` is the foil
+ * stamp on the barrel, denser than the lacquer, so the grades tell apart at a glance.
  */
-function pencil(id, { lead, point, cone = 18, round = false, grainy = false, seed }) {
+function pencil(
+  id,
+  { lead, point, cone = 18, round = false, grainy = false, blunt = false, dense = 0.72, grade, seed },
+) {
   return svg(id, (c) => {
     const W = 7.2;
     const top = 44; // the shaved edge
@@ -179,9 +184,11 @@ function pencil(id, { lead, point, cone = 18, round = false, grainy = false, see
       );
     }
     // The lead through the wood.
-    out.push(fill(bar(C - lead / 2, C + lead / 2, coneTip, 289), 0.34));
+    out.push(fill(bar(C - lead / 2, C + lead / 2, coneTip, 289), 0.2 + 0.2 * dense));
     // The bare point.
-    const pointD = grainy
+    const pointD = blunt
+      ? `M${f(C - lead / 2)} ${f(coneTip)} L${f(C + lead / 2)} ${f(coneTip)} L${f(C + lead * 0.26)} ${f(tip + 0.9)} Q${C} ${f(tip - 0.5)} ${f(C - lead * 0.26)} ${f(tip + 0.9)} Z`
+      : grainy
       ? poly([
           [C - lead / 2, coneTip],
           [C + lead / 2, coneTip],
@@ -196,7 +203,7 @@ function pencil(id, { lead, point, cone = 18, round = false, grainy = false, see
           [C + 0.18, tip + 0.3],
           [C - 0.18, tip + 0.3],
         ]);
-    out.push(fill(pointD, 0.72));
+    out.push(fill(pointD, dense));
     out.push(fill(pointD, 0.2, ` filter="${c.halo}"`));
     if (grainy)
       for (let i = 0; i < 9; i++)
@@ -210,6 +217,12 @@ function pencil(id, { lead, point, cone = 18, round = false, grainy = false, see
     out.push(
       line(`M${f(C - lead * 0.18)} ${f(coneTip - 0.5)} L${f(C - 0.05)} ${f(tip + 1)}`, 0.5, 0.3),
     );
+    // The grade, stamped along the barrel just below the shaving, reading up the pencil.
+    if (grade)
+      out.push(
+        `<text x="${C}" y="${top + 13}" transform="rotate(-90 ${C} ${top + 13})" text-anchor="middle" dominant-baseline="central" font-family="Helvetica, Arial, sans-serif" font-weight="700" font-size="5.2" letter-spacing="0.3" fill="${INK}" fill-opacity="0.78">${grade}</text>`,
+        `<path d="M${f(C - W / 2 + 0.6)} ${top + 21} H${f(C + W / 2 - 0.6)}" fill="none" stroke="${INK}" stroke-opacity="0.42" stroke-width="0.5"></path>`,
+      );
     return out;
   });
 }
@@ -449,13 +462,32 @@ function waterBrush(id) {
 }
 
 const TOOLS = {
-  'pencil-2h': () => pencil('pencil-2h', { lead: 1.9, point: 7.5, cone: 18, seed: 1 }),
-  'pencil-hb': () => pencil('pencil-hb', { lead: 2.1, point: 5.5, cone: 17, seed: 2 }),
-  'pencil-6b': () => pencil('pencil-6b', { lead: 2.9, point: 4, cone: 15, seed: 3 }),
+  'pencil-2h': () =>
+    pencil('pencil-2h', { lead: 1.5, point: 9, cone: 20, dense: 0.5, grade: '2H', seed: 1 }),
+  'pencil-hb': () =>
+    pencil('pencil-hb', { lead: 2.1, point: 6, cone: 17, dense: 0.66, grade: 'HB', seed: 2 }),
+  'pencil-6b': () =>
+    pencil('pencil-6b', {
+      lead: 3,
+      point: 3.2,
+      cone: 14,
+      blunt: true,
+      dense: 0.86,
+      grade: '6B',
+      seed: 3,
+    }),
   'charcoal-pencil': () =>
-    pencil('charcoal-pencil', { lead: 3.4, point: 4.5, cone: 14, grainy: true, seed: 4 }),
+    pencil('charcoal-pencil', {
+      lead: 4.2,
+      point: 3.6,
+      cone: 12,
+      round: true,
+      grainy: true,
+      dense: 0.92,
+      seed: 4,
+    }),
   'colour-pencil': () =>
-    pencil('colour-pencil', { lead: 3.3, point: 4.2, cone: 16, round: true, seed: 5 }),
+    pencil('colour-pencil', { lead: 3.4, point: 4.5, cone: 16, round: true, dense: 0.7, seed: 5 }),
   'graphite-stick': () => graphiteStick('graphite-stick'),
   'oil-pastel': () =>
     waxStick('oil-pastel', {
@@ -553,7 +585,10 @@ const TOOLS = {
   'water-brush': () => waterBrush('water-brush'),
 };
 
+// Only the tools named on the command line, if any.
+const only = process.argv.slice(2);
 for (const [id, draw] of Object.entries(TOOLS)) {
+  if (only.length && !only.includes(id)) continue;
   writeFileSync(`${OUT}${id}.svg`, draw());
   console.log(`wrote ${id}.svg`);
 }
